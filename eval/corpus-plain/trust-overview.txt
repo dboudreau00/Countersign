@@ -1,0 +1,3 @@
+Marrowby Payroll is hosted in Microsoft Azure's UK South region, with a paired copy in UK West. All traffic uses TLS 1.2 or later. Databases and file stores are encrypted with AES-256 and the keys sit in Azure Key Vault.
+Staff laptops run endpoint detection software and full disk encryption. Every employee passes a basic DBS check before their first day and repeats security awareness training each year.
+We are certified to ISO 27001 and Cyber Essentials Plus. The ISO certificate is renewed every three years with yearly surveillance audits by an accredited body.

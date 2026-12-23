@@ -1,0 +1,3 @@
+Payroll administrators sign in with Microsoft Entra ID or Google Workspace. Accounts can also be created from your HR system through our people sync. Roles decide who can see salary figures, approve a pay run or change bank details; two people must approve a change of bank details.
+Reports can be exported to Excel or CSV. A REST interface exposes employees, absences and payslips. Payslips are available to employees in English and Welsh.
+The mobile app for iPhone and Android lets employees view payslips and book leave.

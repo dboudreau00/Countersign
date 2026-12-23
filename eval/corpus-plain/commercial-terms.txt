@@ -1,0 +1,3 @@
+Fees are charged per employee paid each month, in three bands: up to 250, 251 to 1,000 and above 1,000. The first contract runs for thirty-six months and then rolls yearly with ninety days' notice. Invoices are issued monthly in arrears and are payable within thirty days.
+If monthly availability drops under 99.8% we credit 5% of that month's fees for each full half percent below it.
+When a contract ends we hand over all payroll records in CSV within ten working days and erase our copies after sixty days.

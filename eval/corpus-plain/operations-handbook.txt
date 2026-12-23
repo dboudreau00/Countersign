@@ -1,0 +1,3 @@
+Maintenance windows are Sundays from 02:00 to 04:00 UK time and are announced a week ahead. Changes go through peer review, automated tests and a staged release; any release can be rolled back within ten minutes.
+We copy databases every fifteen minutes and keep the copies for thirty-five days. A full restore is rehearsed every quarter. If UK South is lost we switch to UK West within two hours.
+Our operations team watches the service day and night. Customers are told of a security incident within twenty-four hours of us confirming it.

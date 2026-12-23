@@ -1,0 +1,246 @@
+{
+  "_comment": "A second fictional vendor (payroll software, UK) whose documentation avoids the words buyers use: it copies databases, it does not take backups. Retrieval only; there are no recorded answers. Written before the matching vocabulary was last extended, so a drop here means a change traded breadth for the main set.",
+  "k": [
+    1,
+    3,
+    5
+  ],
+  "gap_threshold": 0.4,
+  "cases": [
+    {
+      "id": "country-employee-records",
+      "question": "In which country will our employee records be held?",
+      "anchors": [
+        "UK South"
+      ]
+    },
+    {
+      "id": "encrypt-databases",
+      "question": "Do you encrypt databases?",
+      "anchors": [
+        "AES-256"
+      ]
+    },
+    {
+      "id": "holds-encryption-keys",
+      "question": "Who holds the encryption keys?",
+      "anchors": [
+        "Key Vault"
+      ]
+    },
+    {
+      "id": "vet-personnel-before",
+      "question": "Do you vet your personnel before they start?",
+      "anchors": [
+        "DBS check"
+      ]
+    },
+    {
+      "id": "often-people-receive",
+      "question": "How often do your people receive security training?",
+      "anchors": [
+        "awareness training"
+      ]
+    },
+    {
+      "id": "information-security-certifications",
+      "question": "Which information security certifications do you hold?",
+      "anchors": [
+        "ISO 27001"
+      ]
+    },
+    {
+      "id": "when-carry-out",
+      "question": "When do you carry out planned maintenance and how much warning do we get?",
+      "anchors": [
+        "Maintenance windows"
+      ]
+    },
+    {
+      "id": "describe-change-management",
+      "question": "Describe your change management process.",
+      "anchors": [
+        "peer review"
+      ]
+    },
+    {
+      "id": "backup-frequency-retention",
+      "question": "What is your backup frequency and retention?",
+      "anchors": [
+        "thirty-five days"
+      ]
+    },
+    {
+      "id": "long-failover-secondary",
+      "question": "How long does failover to the secondary site take?",
+      "anchors": [
+        "UK West within two hours"
+      ]
+    },
+    {
+      "id": "service-monitored-247",
+      "question": "Is the service monitored 24/7?",
+      "anchors": [
+        "day and night"
+      ]
+    },
+    {
+      "id": "state-breach-notification",
+      "question": "State your breach notification period.",
+      "anchors": [
+        "twenty-four hours"
+      ]
+    },
+    {
+      "id": "support-sso",
+      "question": "Do you support SSO?",
+      "anchors": [
+        "Entra ID"
+      ]
+    },
+    {
+      "id": "restrict-sees-salary",
+      "question": "Can we restrict who sees salary data?",
+      "anchors": [
+        "salary figures"
+      ]
+    },
+    {
+      "id": "api",
+      "question": "Do you have an API?",
+      "anchors": [
+        "REST interface"
+      ]
+    },
+    {
+      "id": "staff-see-their",
+      "question": "Can staff see their payslips on a phone?",
+      "anchors": [
+        "mobile app"
+      ]
+    },
+    {
+      "id": "pricing-structured",
+      "question": "How is your pricing structured?",
+      "anchors": [
+        "per employee paid"
+      ]
+    },
+    {
+      "id": "minimum-contract-length",
+      "question": "What is the minimum contract length?",
+      "anchors": [
+        "thirty-six months"
+      ]
+    },
+    {
+      "id": "payment-terms",
+      "question": "What are your payment terms?",
+      "anchors": [
+        "payable within thirty days"
+      ]
+    },
+    {
+      "id": "remedies-apply-miss",
+      "question": "What remedies apply if you miss your uptime target?",
+      "anchors": [
+        "99.8%"
+      ]
+    },
+    {
+      "id": "data-returned-destroyed",
+      "question": "How will our data be returned and destroyed on exit?",
+      "anchors": [
+        "erase our copies"
+      ]
+    },
+    {
+      "id": "support-hours",
+      "question": "What are your support hours?",
+      "anchors": [
+        "07:00 to 19:00"
+      ]
+    },
+    {
+      "id": "response-time-critical",
+      "question": "What is your response time for critical issues?",
+      "anchors": [
+        "priority one"
+      ]
+    },
+    {
+      "id": "long-implementation-usually",
+      "question": "How long does implementation usually take?",
+      "anchors": [
+        "eight to twelve weeks"
+      ]
+    },
+    {
+      "id": "dedicated-account-manager",
+      "question": "Will we have a dedicated account manager?",
+      "anchors": [
+        "named account manager"
+      ]
+    },
+    {
+      "id": "gap-hold-soc-2",
+      "gap": true,
+      "question": "Do you hold a SOC 2 Type II report?"
+    },
+    {
+      "id": "gap-carry-professional-indemnity",
+      "gap": true,
+      "question": "Do you carry professional indemnity insurance?"
+    },
+    {
+      "id": "gap-system-installed-on",
+      "gap": true,
+      "question": "Can the system be installed on our own servers?"
+    },
+    {
+      "id": "gap-support-german-payroll",
+      "gap": true,
+      "question": "Do you support German payroll legislation?"
+    },
+    {
+      "id": "gap-carbon-reduction-plan",
+      "gap": true,
+      "question": "What is your carbon reduction plan?"
+    },
+    {
+      "id": "gap-use-artificial-intelligence",
+      "gap": true,
+      "question": "Do you use artificial intelligence to make decisions about employees?"
+    },
+    {
+      "id": "gap-provide-details-penetration",
+      "gap": true,
+      "question": "Provide details of penetration testing carried out in the last year."
+    },
+    {
+      "id": "gap-comply-wcag-22",
+      "gap": true,
+      "question": "Do you comply with WCAG 2.2?"
+    },
+    {
+      "id": "gap-list-subprocessors",
+      "gap": true,
+      "question": "List your sub-processors."
+    },
+    {
+      "id": "gap-integration-sap-successfactors",
+      "gap": true,
+      "question": "Is there an integration with SAP SuccessFactors?"
+    },
+    {
+      "id": "gap-offer-source-code",
+      "gap": true,
+      "question": "Do you offer source code escrow?"
+    },
+    {
+      "id": "gap-describe-modern-slavery",
+      "gap": true,
+      "question": "Describe your modern slavery policy."
+    }
+  ]
+}
