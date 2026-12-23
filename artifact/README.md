@@ -3,7 +3,7 @@
 `make-artifact.mjs` turns the repository's `index.html` into a page that runs as a
 claude.ai artifact: answers are drafted through the viewer's own Claude account, with no
 API key and no server. To install it, follow
-[Install it as a Claude artifact](../README.md#install-it-as-a-claude-artifact-no-key-no-server).
+[Claude artifact](../README.md#claude-artifact) in the README.
 
 ```bash
 node artifact/make-artifact.mjs            # reads index.html, writes artifact/dist/
@@ -17,18 +17,20 @@ the code stops the build instead of producing a half-patched page. `artifact/dis
 
 ## What differs from index.html
 
-An artifact runs in a frame that blocks every outbound request, download links, the
-browser's confirm and prompt dialogs, and scripts from all but a few CDNs. So:
+An artifact runs in a frame that blocks every outbound request, download links, and scripts
+from all but a few CDNs. So:
 
 | Area | index.html | Artifact edition |
 |---|---|---|
-| AI | Claude, Claude API, Gemini, OpenAI-compatible, team proxy, Countersign Engine | Claude only, through the viewer's account (`sample`). Claude asks the viewer before the first draft. A permission, account or usage-limit failure stops a batch; nothing is retried automatically. |
-| Saving | Claude storage, then this browser, then memory | The viewer's private store (`db`, under `data/users/<id>/`, which nobody else can read, the owner included), then this browser, then memory. Values over 240 KB are split into parts written under a fresh version and published by writing a head document last. A refused write (view-only access) switches that browser to saving locally. |
+| AI | Claude API, Gemini, OpenAI-compatible, team proxy, Countersign Engine | Claude only, through the viewer's account (`sample`), one answer at a time. Claude asks the viewer before the first draft. A permission, account or usage-limit failure stops the run, and nothing is retried automatically. |
+| Saving | This browser, then memory | The viewer's private store (`db`, under `data/users/<id>/`, which nobody else can read, the owner included), then this browser, then memory. A value over 240 KB is split into parts written under a fresh version and published by writing its head last. A refused write (view-only access) switches that browser to saving locally. |
 | Exports | Download links | The viewer's save prompt (`downloads`): Word, Excel, CSV and the workspace file. |
-| Confirmations | `confirm()` and `prompt()` | An in-page dialog; Escape, the backdrop and Cancel all mean no. |
-| Libraries | SheetJS from cdn.sheetjs.com; pdf.js fetched with SRI into blob URLs | Published next to the page from `vendor/`, see below. mammoth (cdnjs), docx (jsDelivr) and Google Fonts load as before. |
-| Settings | Engine section, "Load from site" | Hidden; a first visit starts empty instead of looking for `countersign-data.json`. |
-| Theme | OS setting, then the in-app toggle | The viewer's theme in Claude wins over the OS setting and is followed live. |
+| Libraries | SheetJS from cdn.sheetjs.com; pdf.js fetched with SRI into blob URLs | Published next to the page from `vendor/`, see below. mammoth (cdnjs) and docx (jsDelivr) load as before. |
+| Typefaces | Fetched from jsDelivr and checked against their hash | Loaded from jsDelivr by address, because the frame blocks the fetch that a check needs. |
+| Settings | Providers, "Load from site" | Neither. A first visit starts empty instead of looking for `countersign-data.json`. |
+| Theme | OS setting, then the toggle in the app | The viewer's theme in Claude wins over the OS setting and is followed live. |
+
+Work saved by an artifact built from 1.0 is moved when the new one opens.
 
 ## Libraries
 
@@ -57,7 +59,7 @@ prints with the size of each file it writes.
 
 ## Checked
 
-Inside Claude (2026-11-13): the page loads with every library, follows the viewer's
-theme, saves to the viewer's account and reads it back after a reload, shows the in-page
-dialog, and sends an export through Claude's save prompt. Drafting, file import and the
-fallbacks were checked in headless Chromium against a stand-in for Claude's runtime.
+`e2e/tests/15-artifact.js` builds this edition and runs it under the frame's rules with a
+stand-in for Claude's runtime: the whole flow from documents to export, values over 240 KB,
+work from 1.0, usage limits and Stop, an account that cannot save, and the viewer's theme.
+The stand-in is not Claude. The last build tried in a real artifact was 1.0's, on 2026-11-13.
