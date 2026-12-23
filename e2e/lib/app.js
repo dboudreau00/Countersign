@@ -6,7 +6,6 @@ const { makeDefaults } = require('./mocks');
 const { sleep } = require('./util');
 
 const ALLOWED_CDN = /^(cdnjs\.cloudflare\.com|cdn\.jsdelivr\.net|cdn\.sheetjs\.com)$/;
-const FONT_HOSTS = /^(fonts\.googleapis\.com|fonts\.gstatic\.com)$/;
 
 const CORS = (reqHeaders) => ({
   'access-control-allow-origin': '*',
@@ -15,8 +14,9 @@ const CORS = (reqHeaders) => ({
   'access-control-expose-headers': '*',
 });
 
-/* Records every text the toast element shows (the app queues toasts, one at a time).
-   Optionally shortens the display time so a chain of toasts does not stall a test. */
+/* Records every message the page shows (it queues them, one at a time). Optionally shortens
+   the display time so a chain of messages does not stall a test; one with an action (Undo)
+   stays long enough to be clicked. */
 const INIT_SCRIPT = (fast) => `(() => {
   window.__toasts = [];
   window.__rejections = [];
@@ -28,16 +28,17 @@ const INIT_SCRIPT = (fast) => `(() => {
   }, true);
   const st = window.setTimeout;
   if (${fast ? 'true' : 'false'}) window.setTimeout = function (fn, ms, ...a) {
-    if (ms === 3200 || ms === 5200) ms = 30;
+    if (fn && fn.name === 'nextToast') ms = ms === 8000 ? 1500 : Math.min(ms, 30);
     return st.call(this, fn, ms, ...a);
   };
   const attach = () => {
-    const t = document.getElementById('toast');
+    const t = document.getElementById('toast-text');
     if (!t || t.__rec) return !!t;
     t.__rec = true;
     new MutationObserver(() => {
       const txt = t.textContent;
-      if (txt) window.__toasts.push({ text: txt, err: /\\berr\\b/.test(t.className), at: Date.now() });
+      // the class is set in the same turn, just after the text
+      if (txt) Promise.resolve().then(() => window.__toasts.push({ text: txt, err: /\\berr\\b/.test(t.parentNode.className), action: (document.getElementById('toast-action').hidden ? '' : document.getElementById('toast-action').textContent), at: Date.now() }));
     }).observe(t, { childList: true, characterData: true, subtree: true });
     return true;
   };
@@ -54,7 +55,7 @@ class App {
     this.consoleMsgs = []; this.pageErrors = []; this.requests = [];
     this.calls = { anthropic: [], gemini: [], openai: [], proxy: [], engine: [] };
     this.unexpected = []; this.blocked = [];
-    this.dialogs = []; this.dialogQueue = [];
+    this.dialogs = [];                             // browser dialogs: the page asks in the page, so there must be none
     this.hosts = { openai: [], proxy: [], engine: ['http://127.0.0.1:18851'] };
     this.block = opts.block || [];                 // regexes of URLs to abort
     this.mock = makeDefaults(this);
@@ -70,6 +71,8 @@ class App {
       colorScheme: 'light', serviceWorkers: 'block', ...(this.opts.context || {}),
     });
     await this.ctx.addInitScript(INIT_SCRIPT(this.opts.realToasts ? false : !this.h.cfg.realToasts));
+    // Claude's own pages carry window.claude; only there does the page offer the keyless provider
+    if (this.opts.inClaude) await this.ctx.addInitScript(() => { window.claude = {}; });
     if (this.opts.initScript) await this.ctx.addInitScript(this.opts.initScript.fn, this.opts.initScript.arg);
     this.page = await this.ctx.newPage();
     this.page.setDefaultTimeout(20000);
@@ -79,12 +82,7 @@ class App {
     });
     this.page.on('pageerror', (e) => this.pageErrors.push(String((e && e.stack) || e)));
     this.page.on('request', (r) => this.requests.push({ url: r.url(), method: r.method(), type: r.resourceType() }));
-    this.page.on('dialog', async (d) => {
-      const next = this.dialogQueue.shift();
-      this.dialogs.push({ type: d.type(), message: d.message() });
-      if (!next || next.accept === false) return d.dismiss().catch(() => {});
-      return d.accept(next.text).catch(() => {});
-    });
+    this.page.on('dialog', (d) => { this.dialogs.push({ type: d.type(), message: d.message() }); d.dismiss().catch(() => {}); });
     await this.ctx.route('**/*', (route) => this._route(route).catch((e) => {
       try { route.abort('failed'); } catch (_) { /* already handled */ }
       this.routeErrors = (this.routeErrors || []).concat(String(e));
@@ -97,8 +95,9 @@ class App {
     const req = route.request();
     const u = new URL(req.url());
     const h = this.h;
-    if (u.protocol === 'data:' || u.protocol === 'blob:') return route.continue();
+    if (/^(data|blob|file):$/.test(u.protocol)) return route.continue();
     if (this.block.some((re) => re.test(req.url()))) { this.blocked.push(req.url()); return route.abort('blockedbyclient'); }
+    if ((this.opts.passthrough || []).includes(u.origin)) return route.continue();        // a real server started by the test
     if (u.origin === h.origin) {
       if (u.pathname === '/proxy.php' && this.mock.proxyFile !== 'passthrough') return this._serve('proxy', route, this.mock.proxy);
       if (u.pathname === '/countersign-data.json' && this.directoryFile) {
@@ -111,9 +110,6 @@ class App {
       return route.continue();
     }
     if (ALLOWED_CDN.test(u.hostname)) return this._cdn(route, req.url());
-    if (FONT_HOSTS.test(u.hostname)) {
-      return route.fulfill({ status: 200, contentType: 'text/css', body: '/* fonts stubbed by the e2e harness */' });
-    }
     if (u.hostname === 'api.anthropic.com') return this._serve('anthropic', route, this.mock.anthropic);
     if (u.hostname === 'generativelanguage.googleapis.com') return this._serve('gemini', route, this.mock.gemini);
     if (u.hostname === 'api.openai.com' || this.hosts.openai.includes(u.origin)) return this._serve('openai', route, this.mock.openai);
@@ -161,16 +157,15 @@ class App {
 
   /* ------------------------------------------------------------------ navigation */
   async goto(p = '/index.html') {
-    await this.page.goto(this.h.origin + p, { waitUntil: 'load' });
+    await this.page.goto(/^\w+:/.test(p) ? p : this.h.origin + p, { waitUntil: 'load' });
     await this.booted();
     return this;
   }
   async booted() {
-    await this.page.waitForFunction(() => {
-      const el = document.getElementById('doc-count');
-      return el && /of \d+ sources/.test(el.textContent);
-    }, null, { timeout: 6000 }).catch(() => {});
-    await this.page.waitForTimeout(200);
+    await this.page.waitForFunction(() => document.documentElement.dataset.ready === '1', null, { timeout: 15000 });
+    // most tests are not about keys: give the page one, as a user would after each load
+    if (this.opts.key !== false && !this.opts.inClaude) await this.page.evaluate(() => { if (S.settings.provider === 'claude-key' && !S.settings.key) { S.settings.key = 'sk-e2e-default'; syncProvider(); } });
+    await this.page.waitForTimeout(100);
   }
   async reload() {
     await this.page.reload({ waitUntil: 'load' });
@@ -202,14 +197,28 @@ class App {
   async docRows() {
     return this.page.evaluate(() => [...document.querySelectorAll('#doc-list tbody tr')].map((tr) => {
       const c = tr.querySelectorAll('td');
-      return { name: tr.querySelector('.dn').textContent.trim(), type: c[1].textContent.trim(), chunks: c[2].textContent.trim(), size: c[3].textContent.trim(), added: c[4].textContent.trim() };
+      return { name: tr.querySelector('.dn').textContent.trim(), type: c[1].textContent.trim(), words: c[2].textContent.trim(), size: c[3].textContent.trim(), added: c[4].textContent.trim(), tag: (tr.querySelector('.tag') || { textContent: '' }).textContent };
     }));
   }
   async waitDocs(n, timeout = 30000) {
     await this.page.waitForFunction((n) => {
       const rows = document.querySelectorAll('#doc-list tbody tr');
-      return rows.length === n && !/parsing/i.test(document.getElementById('doc-list').textContent);
+      return rows.length === n && !S.docs.some((d) => d._loading);
     }, n, { timeout });
+  }
+  removeButton(name) { return this.page.locator(`#doc-list [data-del][aria-label="Remove ${name}"]`); }
+  async undo() { await this.page.click('#toast-action'); }
+
+  /* ------------------------------------------------------------------ in-page dialogs */
+  /* Answers the dialog that is open or about to be, and returns its text. `fill` maps field
+     ids to values. */
+  async dialog(accept, fill = {}) {
+    await this.page.waitForSelector('dialog.dlg[open]');
+    const text = await this.page.textContent('dialog.dlg[open]');
+    for (const [id, v] of Object.entries(fill)) await this.page.fill('#dlg-' + id, v);
+    await this.page.click(accept ? '#dlg-ok' : '#dlg-cancel');
+    await this.page.waitForSelector('dialog.dlg', { state: 'detached' });
+    return text;
   }
 
   /* ------------------------------------------------------------------ settings */
@@ -231,27 +240,21 @@ class App {
     await this.closeSettings();
   }
   async openSettings() {
-    await this.page.click('#open-settings');
-    await this.page.waitForFunction(() => document.getElementById('settings-modal').classList.contains('show'));
+    if (!(await this.settingsOpen())) await this.page.click('#open-settings');
+    await this.page.waitForFunction(() => document.getElementById('settings-dialog').open);
   }
+  settingsOpen() { return this.page.evaluate(() => document.getElementById('settings-dialog').open); }
   async closeSettings() {
     await this.page.click('#settings-close');
-    await this.page.waitForFunction(() => !document.getElementById('settings-modal').classList.contains('show'));
+    await this.page.waitForFunction(() => !document.getElementById('settings-dialog').open);
   }
   provider() { return this.page.$eval('input[name="provider"]:checked', (r) => r.value).catch(() => null); }
 
   /* ------------------------------------------------------------------ workspace */
-  workspaceJson({ docs = [], questions = [], settings } = {}) {
-    return { app: 'countersign', version: 2, appVersion: 'e2e', exportedAt: new Date().toISOString(), docs, questions, ...(settings ? { settings } : {}) };
+  workspaceJson({ docs = [], questions = [], settings, ...more } = {}) {
+    return { app: 'countersign', version: 3, appVersion: 'e2e', exportedAt: new Date().toISOString(), docs, questions, ...(settings ? { settings } : {}), ...more };
   }
-  async hasWork() {
-    return this.page.evaluate(() => document.querySelectorAll('#doc-list tbody tr').length + +document.querySelector('[data-filter="all"] .n').textContent > 0);
-  }
-  /* The app only asks "replace your workspace?" when there is work to replace, so a reply is
-     queued only in that case (an unused reply would be eaten by the next, unrelated dialog).
-     confirm: true/false forces the reply; undefined means "accept if asked". */
-  async importWorkspace(obj, { confirm, raw } = {}) {
-    if ((await this.hasWork()) && confirm !== null) this.dialogQueue.push({ accept: confirm === undefined ? true : confirm });
+  async importWorkspace(obj, { raw } = {}) {
     const buffer = Buffer.from(raw !== undefined ? raw : JSON.stringify(obj));
     await this.page.setInputFiles('#ws-import-input', { name: 'countersign-data.json', mimeType: 'application/json', buffer });
   }
@@ -263,7 +266,12 @@ class App {
       const q = +document.querySelector('[data-filter="all"] .n').textContent;
       return dn === nd && q === nq;
     }, [docs.length, questions.length], { timeout: 15000 });
-    await this.page.waitForTimeout(500);   // let the debounced persist land
+    await this.saved();
+  }
+  /* Everything the page still had to write is in storage. */
+  async saved() {
+    await this.page.waitForFunction(() => !_docsTimer && !_docsSaving && !_qsSaving && !_metaDirty, null, { timeout: 30000, polling: 50 });
+    await this.page.evaluate(() => _rfpsQueue);
   }
 
   /* ------------------------------------------------------------------ ledger */
@@ -275,7 +283,7 @@ class App {
   async ledger(page = this.page) {
     return page.evaluate(() => {
       const all = document.querySelector('[data-filter="all"]');
-      if (all.getAttribute('aria-selected') !== 'true') all.click();
+      if (all.getAttribute('aria-pressed') !== 'true') all.click();
       const items = () => [...document.querySelectorAll('#ledger [data-qid]')];
       const cur = items().find((b) => b.getAttribute('aria-current') === 'true');
       const rows = items().map((b) => {
@@ -310,7 +318,7 @@ class App {
   /* Opens question i (of the whole ledger) in the answer panel and returns the panel. */
   async openRow(i, page = this.page) {
     if (await page.isVisible('#close-intake')) await page.click('#close-intake');
-    if ((await page.getAttribute('[data-filter="all"]', 'aria-selected')) !== 'true') await page.click('[data-filter="all"]');
+    if ((await page.getAttribute('[data-filter="all"]', 'aria-pressed')) !== 'true') await page.click('[data-filter="all"]');
     await page.locator('#ledger [data-qid]').nth(i).click();
     return page.locator('#answer-panel');
   }
@@ -319,7 +327,7 @@ class App {
     await this.filter('gap');
     return this.page.evaluate(() => ({
       refs: [...document.querySelectorAll('#ledger [data-qid] .q-num')].map((x) => x.textContent.trim()),
-      topics: [...document.querySelectorAll('#gap-list .gap-kw')].map((x) => x.textContent.trim()),
+      topics: [...document.querySelectorAll('#gap-list .kw')].map((x) => x.textContent.trim()),
     }));
   }
   /* The RFP intake is the Responses page while there are no questions; afterwards it opens
@@ -330,15 +338,14 @@ class App {
   async addQuestion(text) {
     const before = await this.questionCount();
     await this.openIntake();
-    this.dialogQueue.push({ accept: true, text });
     await this.page.click('#add-q-btn');
+    await this.dialog(true, { questions: text });
     await this.waitLedger(before + 1);
   }
-  /* Settled means no row is mid-generation and nothing is left for the debounced persist. */
+  /* Settled means nothing is being drafted and everything is saved. */
   async settled(timeout = 40000) {
-    await this.page.waitForFunction(() => document.getElementById('ledger').getAttribute('aria-busy') !== 'true',
-      null, { timeout, polling: 100 });
-    await this.page.waitForTimeout(250);
+    await this.page.waitForFunction(() => !run.active && !S.questions.some((q) => q.status === 'working'), null, { timeout, polling: 50 });
+    await this.saved();
   }
   async generateAll() {
     await this.page.click('#generate-all');
@@ -355,7 +362,7 @@ class App {
     const ta = panel.locator('textarea[data-ans]');
     await ta.fill(text);
     await ta.blur();
-    await page.waitForTimeout(150);
+    await page.waitForFunction(() => !_qsSaving, null, { polling: 50 });
   }
   async approve(i) {
     const panel = await this.openRow(i);
@@ -365,20 +372,14 @@ class App {
   /* ------------------------------------------------------------------ rfp intake */
   async rfpFile(f) {
     await this.page.setInputFiles('#rfp-file-input', { name: f.name, mimeType: f.mimeType, buffer: f.buffer });
-    // the label reads "Parsing <name>..." while working and "<name> · N KB" when done
-    await this.page.waitForFunction((n) => {
-      const s = document.getElementById('rfp-file-label').textContent;
-      return s.includes(n) && !/^\s*parsing/i.test(s);
-    }, f.name, { timeout: 30000 });
+    await this.page.waitForFunction((n) => intake.name === n && !intake.reading, f.name, { timeout: 30000 });
   }
   async extract() {
     await this.openIntake();
     await this.page.click('#extract-btn');
-    await this.page.waitForFunction(() => {
-      const b = document.getElementById('extract-btn');
-      return !b.disabled && !b.querySelector('.spin');
-    }, null, { timeout: 30000 });
-    await this.page.waitForTimeout(150);
+    await this.page.waitForTimeout(30);
+    await this.page.waitForFunction(() => !intake.stop, null, { timeout: 30000, polling: 50 });
+    await this.saved();
   }
 
   /* ------------------------------------------------------------------ export */
@@ -386,10 +387,10 @@ class App {
     const p = this.page;
     if (title !== undefined) await p.fill('#exp-title', title);
     if (company !== undefined) await p.fill('#exp-company', company);
+    if (fmt) await p.click(`.fmt-card[data-fmt="${fmt}"]`);
     if (approvedOnly !== undefined) await p.setChecked('#exp-approved-only', approvedOnly);
     if (sources !== undefined) await p.setChecked('#exp-sources', sources);
     if (gaps !== undefined) await p.setChecked('#exp-gaps', gaps);
-    if (fmt) await p.click(`.fmt-card[data-fmt="${fmt}"]`);
   }
   async download(trigger, timeout = 30000) {
     const [dl] = await Promise.all([this.page.waitForEvent('download', { timeout }), trigger()]);
@@ -413,24 +414,24 @@ class App {
       return !ignore.some((re) => re.test(m.text) || re.test(m.url));
     });
   }
-  async storageDump() {
-    return this.page.evaluate(() => {
+  /* Everything the page has stored, by key: IndexedDB, plus what is left in localStorage. */
+  async storageDump(page = this.page) {
+    return page.evaluate(async () => {
       const out = {};
-      try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); out[k] = localStorage.getItem(k); } } catch (e) { /* ignore */ }
+      try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); out['local:' + k] = localStorage.getItem(k); } } catch (e) { /* blocked */ }
+      if (!(await indexedDB.databases()).some((d) => d.name === 'countersign')) return out;
+      const db = await new Promise((ok, no) => { const r = indexedDB.open('countersign'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+      const tx = db.transaction('kv'), s = tx.objectStore('kv');
+      const [keys, vals] = await Promise.all([s.getAllKeys(), s.getAll()].map((r) => new Promise((ok) => { r.onsuccess = () => ok(r.result); })));
+      keys.forEach((k, i) => { out[k] = vals[i]; });
+      db.close();
       return out;
     });
   }
-  /* The saved ledger, found by shape rather than by storage key name: the first JSON array in
-     localStorage whose items look like questions ({ref, text}). */
-  async storedQuestions() {
-    const dump = await this.storageDump();
-    for (const v of Object.values(dump)) {
-      try {
-        const a = JSON.parse(v);
-        if (Array.isArray(a) && a.length && a[0] && typeof a[0] === 'object' && 'ref' in a[0] && 'text' in a[0]) return a;
-      } catch (e) { /* not json */ }
-    }
-    return null;
+  /* The saved questions of the open RFP. */
+  async storedQuestions(page = this.page) {
+    const id = await page.evaluate(() => rfpId), v = (await this.storageDump(page))['cs-rfp-' + id];
+    return v ? JSON.parse(v) : null;
   }
   /* Uncaught exceptions plus unhandled promise rejections (an async click handler that throws
      is a rejection, which Playwright's pageerror event can report late). */

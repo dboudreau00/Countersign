@@ -15,13 +15,13 @@ code = code.replace("const PROVIDER_TIMEOUT_MS = 180000;", "const PROVIDER_TIMEO
 let hits = 0;
 const hang = http.createServer((req) => { hits++; req.resume(); }).listen(0, "127.0.0.1", async () => {
   const stub = new Proxy(function () {}, {
-    get: (t, p) => (p === Symbol.toPrimitive ? () => "" : p === "then" ? undefined : p === Symbol.iterator ? function* () {} : stub),
+    get: (t, p) => (p === Symbol.toPrimitive ? () => "" : /^(then|claude|storage)$/.test(String(p)) ? undefined : p === Symbol.iterator ? function* () {} : stub),
     set: () => true, apply: () => stub, construct: () => stub, has: () => true,
   });
   const ctx = vm.createContext({
     window: stub, document: stub, localStorage: stub, sessionStorage: stub, navigator: stub, location: stub,
     CSS: stub, MutationObserver: stub, alert: () => {}, confirm: () => true, prompt: () => null,
-    console, fetch, setTimeout, clearTimeout, URL, Blob, TextDecoder, TextEncoder, AbortSignal,
+    console, fetch, setTimeout, clearTimeout, URL, Blob, TextDecoder, TextEncoder, AbortController, performance,
     Promise, JSON, Math, Date, Object, Array, Map, Set, RegExp, Error, TypeError, Number, String, Boolean, Symbol, parseInt, parseFloat, isNaN, isFinite,
   });
   vm.runInContext(code, ctx, { filename: "index.html#inline" });
@@ -32,5 +32,7 @@ const hang = http.createServer((req) => { hits++; req.resume(); }).listen(0, "12
   const secs = ((Date.now() - t) / 1000).toFixed(1);
   const ok = /did not answer within 1\.5 seconds/.test(msg) && hits === 2;
   console.log(`${ok ? "PASS" : "FAIL"} hung provider: "${msg}" after ${secs}s, ${hits} attempts`);
-  process.exit(ok ? 0 : 1);
+  process.exitCode = ok ? 0 : 1;
+  hang.closeAllConnections();
+  hang.close();
 });

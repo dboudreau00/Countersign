@@ -1,98 +1,114 @@
 'use strict';
-/* Countersign Engine provider (mocked server) and the team-proxy extraction path. */
+/* Countersign Engine provider (mocked server): the shared knowledge base, answers, batches. */
 const { DOCS, Q_COVERED, Q_ARCH, Q_GAP, q, ENGINE_BASE, randKey } = require('../lib/common');
 const { makeDefaults } = require('../lib/mocks');
 
 const engineCalls = (app, p) => app.calls.engine.filter((c) => c.path === p);
+const except = (app, over) => { app.mock.engine = (req, a) => { const p = new URL(req.url).pathname; return over[p] ? over[p](req) : makeDefaults(a).engine(req); }; };
 
 module.exports = (test) => {
-  async function ready(t, { questions = [Q_COVERED(), Q_ARCH(), Q_GAP()], docs = DOCS(), key } = {}) {
+  async function ready(t, { questions = [Q_COVERED(), Q_ARCH(), Q_GAP()], docs = [], key, setup } = {}) {
     const app = await t.app();
+    if (setup) setup(app);
     await app.goto();
     await app.seed({ docs, questions });
     await app.configure({ provider: 'engine', base: ENGINE_BASE + '/', key });
+    await app.page.waitForFunction(() => engine.state !== 'idle');
     return app;
   }
+  const rows = async (app) => (await app.docRows()).map((d) => [d.name, d.tag]);
 
-  test('engine.check-and-push', async (t) => {
-    const app = await t.app();
-    await app.goto();
-    await app.seed({ docs: DOCS(), questions: [] });
-    await app.openSettings();
-    t.check('push is disabled until an engine is connected', await app.page.isDisabled('#engine-push'));
-    await app.page.click('#engine-check');
-    await app.waitToast(/pick .*engine/i);
-    t.pass('checking the engine before choosing it explains what to do');
-    await app.closeSettings();
-    const TOKEN = randKey('tok-');
-    await app.configure({ provider: 'engine', base: ENGINE_BASE + '/', key: TOKEN });
-    await app.openSettings();
-    await app.page.click('#engine-check');
-    await app.waitToast(/engine online/i);
-    t.eq('health check hits <base>/health (trailing slash trimmed)', engineCalls(app, '/health')[0].url, ENGINE_BASE + '/health');
-    t.eq('the badge says connected', await app.page.textContent('#engine-pill'), 'Connected');
-    t.match('status line shows docs, chunks and model from the health payload', await app.page.textContent('#engine-status'), /3 docs.*9 chunks.*claude-engine-e2e/);
-    await app.clearToasts();
+  test('engine.shared-knowledge-base', async (t) => {
+    const TOKEN = randKey('tok-'), app = await ready(t, { docs: DOCS(), questions: [], key: TOKEN });
+    t.eq('health is asked at <base>/health (trailing slash trimmed)', engineCalls(app, '/health')[0].url, ENGINE_BASE + '/health');
+    await app.page.waitForFunction(() => document.querySelectorAll('#doc-list tbody tr').length === 3);
+    t.eq('the list shows what the engine holds beside what is only here', await rows(app), [['kb-security.txt', 'Not on the engine'], ['kb-architecture.md', 'Not on the engine'], ['engine-kb.txt', 'On the engine']]);
+    t.eq('one button sends the rest', await app.page.textContent('#engine-push-label'), 'Send 2 sources to the engine');
     await app.page.click('#engine-push');
-    await app.waitToast(/pushed all 2 docs/i);
-    const ingests = engineCalls(app, '/ingest');
-    t.eq('one /ingest per bucket document', ingests.map((c) => c.json.name).sort(), ['kb-architecture.md', 'kb-security.txt']);
-    t.check('each ingest carries the full parsed text', ingests.every((c) => typeof c.json.text === 'string' && c.json.text.length > 40));
-    t.check('team token is sent as X-Team-Token on engine calls', ingests.every((c) => c.headers['x-team-token'] === TOKEN));
-    t.check('the token never appears in a URL or body', !app.requests.some((r) => r.url.includes(TOKEN)) && ingests.every((c) => !c.text.includes(TOKEN)));
-    // partial ingest failure
-    app.mock.engine = (req, a) => (new URL(req.url).pathname === '/ingest' && req.json.name === 'kb-architecture.md'
-      ? { status: 400, json: { error: { message: 'Document text is empty' } } }
-      : makeDefaults(a).engine(req));
-    await app.clearToasts();
-    await app.page.click('#engine-push');
-    const partial = await app.waitToast(/pushed 1\/2 docs/i);
-    t.check('a failed ingest is reported as an error with the counts', partial.err && /1 failed/i.test(partial.text), partial.text);
-    // unreachable engine
-    app.mock.engine = () => ({ abort: 'failed' });
-    await app.page.click('#engine-check');
-    await app.waitToast(/engine unreachable/i);
-    t.eq('an unreachable engine says so', await app.page.textContent('#engine-pill'), 'Unreachable');
+    t.eq('and says how it went', (await app.waitToast(/^sent/i)).text, 'Sent 2 sources to the engine');
+    const sent = engineCalls(app, '/ingest');
+    t.eq('one /ingest per source, with its full text', sent.map((c) => [c.json.name, c.json.text.length > 40]).sort(), [['kb-architecture.md', true], ['kb-security.txt', true]]);
+    t.check('the team token travels as X-Team-Token on every call but /health, never in a URL or body', app.calls.engine.filter((c) => c.path !== '/health').every((c) => c.headers['x-team-token'] === TOKEN) && !app.requests.some((r) => r.url.includes(TOKEN)) && !app.calls.engine.some((c) => c.text.includes(TOKEN)));
+    await app.page.waitForFunction(() => !document.querySelector('#doc-list .tag.warn'));
+    t.check('nothing is left to send', !(await app.page.isVisible('#engine-push')));
+    // a file added now goes to the team at once
+    await app.uploadKb([t.F.kbPdf]);
+    await app.waitToast(/sent 1 source/i);
+    t.check('a new file is read here and sent by itself', app.engineDocs.has('kb-retention.pdf.txt') && /KBPDF-SENTINEL/.test(app.engineDocs.get('kb-retention.pdf.txt')));
+    await app.saved();
+    await app.reload();
+    await app.page.waitForFunction(() => engine.state === 'online');
+    t.eq('after a reload each source is still matched to its copy on the engine, under its own name', (await rows(app)).sort(), [['engine-kb.txt', 'On the engine'], ['kb-architecture.md', ''], ['kb-retention.pdf', ''], ['kb-security.txt', '']]);
   });
 
-  test('engine.removing-a-source-asks-to-forget-it', async (t) => {
+  test('engine.view-and-remove', async (t) => {
     const app = await ready(t, { questions: [] });
-    app.mock.engine = (req, a) => (new URL(req.url).pathname === '/forget'
-      ? (req.json.name === 'kb-architecture.md' ? { json: { ok: true, name: req.json.name, docs: 1, file_removed: true } } : { status: 404, json: { error: { message: 'No such document' } } })
-      : makeDefaults(a).engine(req));
-    await app.goPage('bucket');
-    app.dialogQueue.push({ accept: false });
-    await app.page.click('#doc-list [aria-label="Remove kb-security.txt"]');
+    await app.page.waitForSelector('#doc-list [data-remote]');
+    await app.page.click('#doc-list [data-open]');
+    await app.page.waitForSelector('#source-dialog[open]');
+    t.match('a document that only the engine holds can be read', await app.page.textContent('#source-text'), /Held on the server only/);
+    await app.page.click('#source-close');
+    await app.removeButton('engine-kb.txt').click();
+    t.match('removing it asks, because others use it', await app.dialog(false), /Remove engine-kb\.txt\?.*shared/);
+    t.eq('Cancel keeps it', engineCalls(app, '/forget').length, 0);
+    await app.removeButton('engine-kb.txt').click();
+    await app.dialog(true);
+    await app.waitToast(/removed engine-kb\.txt/i);
+    await app.page.waitForFunction(() => !document.querySelectorAll('#doc-list tbody tr').length);
+    t.eq('it is taken off the engine', [engineCalls(app, '/forget').map((c) => c.json.name), app.engineDocs.size], [['engine-kb.txt'], 0]);
+    // a source that is in both places
+    await app.uploadKb([t.F.kbTxt]);
+    await app.waitToast(/sent 1 source/i);
+    await app.removeButton('kb-security.txt').click();
+    await app.dialog(true);
+    await app.waitDocs(0);
+    t.eq('a source that was sent goes from both', app.engineDocs.size, 0);
+    // the name the engine gives a file when it has to clean the name up
+    app.engineDocs.set('SLA Policy _v2_.pdf~e58ca679.txt', 'Uptime is 99.95% a month.');
+    await app.page.evaluate(() => refreshEngine());
     await app.waitDocs(1);
-    t.match('removing a source asks about the engine', (app.dialogs[app.dialogs.length - 1] || {}).message || '', /remove .kb-security\.txt. from the answer engine/i);
-    t.eq('declining keeps it on the engine (no /forget)', engineCalls(app, '/forget').length, 0);
-    app.dialogQueue.push({ accept: true });
-    await app.page.click('#doc-list [aria-label="Remove kb-architecture.md"]');
-    await app.waitToast(/removed kb-architecture\.md from the engine/i);
-    t.eq('accepting sends /forget with the document name', engineCalls(app, '/forget').map((c) => c.json.name), ['kb-architecture.md']);
-    // a source that was never pushed is reported as such, not as an error
-    await app.seed({ docs: DOCS(), questions: [] });
-    app.dialogQueue.push({ accept: true });
-    await app.page.click('#doc-list [aria-label="Remove kb-security.txt"]');
-    const hit = await app.waitToast(/kb-security\.txt was not in the engine/i);
-    t.check('a document the engine never had is not an error', !hit.err, hit.text);
+    t.eq('a document is listed under its own name and type', await app.page.$eval('#doc-list tbody tr', (r) => [r.querySelector('[data-open]').textContent.trim(), /\bPDF\b/.test(r.textContent)]), ['SLA Policy _v2_.pdf', true]);
+  });
+
+  test('engine.problems-are-said', async (t) => {
+    const app = await ready(t, { docs: DOCS(), questions: [Q_COVERED()], setup: (a) => except(a, { '/ingest': (r) => (r.json.name === 'kb-architecture.md' ? { status: 400, json: { error: { message: 'Document text is empty' } } } : makeDefaults(a).engine(r)) }) });
+    await app.page.click('#engine-push');
+    const hit = await app.waitToast(/sent 1 of 2 sources/i);
+    t.check('a source the engine refuses is named with the reason', hit.err && /Document text is empty/.test(hit.text), hit.text);
+    const state = async (over) => { except(app, over); await app.page.evaluate(() => refreshEngine()); return [await app.page.textContent('#prov-sub'), await app.page.evaluate(() => (aiMissing() || { text: '' }).text)]; };
+    t.eq('an engine that is down', await state({ '/health': () => ({ abort: 'failed' }) }), ['Not reachable', `Couldn't reach ${ENGINE_BASE}. Is the engine running?`]);
+    t.eq('one without an API key', await state({ '/health': () => ({ json: { ok: true, ready: false, docs: 0 } }) }), ['Needs an API key on the server', 'The engine is running but has no API key. Add one to its settings on the server and restart it.']);
+    t.eq('one that wants a token', await state({ '/health': () => ({ json: { ok: true, ready: true, docs: 0, token_required: true } }) }), ['Needs the team token', 'Enter the team token to use this engine.']);
+    await app.openSettings();
+    await app.page.fill('#set-key', 'wrong-token');
+    except(app, { '/health': () => ({ json: { ok: true, ready: true, docs: 0, token_required: true } }), '/docs': () => ({ status: 401, json: { error: { message: 'bad team token' } } }) });
+    await app.page.click('#ai-test');
+    await app.page.waitForFunction(() => /token/.test(document.getElementById('ai-status').textContent));
+    t.eq('a wrong token, on Test connection', await app.page.textContent('#ai-status'), 'The team token is not right');
+    except(app, {});
+    await app.page.click('#ai-test');
+    await app.page.waitForFunction(() => /Working/.test(document.getElementById('ai-status').textContent));
+    t.match('a working one says how many documents it has', await app.page.textContent('#ai-status'), /^Working\. It answered in [\d.]+ s, 2 documents\.$/);
   });
 
   test('engine.single-answer', async (t) => {
-    const TOKEN = randKey('tok-');
-    const app = await ready(t, { questions: [q('E1', 'Do you support SSO?')], key: TOKEN });
+    const TOKEN = randKey('tok-'), app = await ready(t, { questions: [q('E1', 'Do you support SSO?')], key: TOKEN });
     await app.goPage('workspace');
     await app.configure({ tone: 2 });
     await app.generateRow(0);
     const c = engineCalls(app, '/answer')[0];
     t.eq('POST <base>/answer', [c.method, c.url], ['POST', ENGINE_BASE + '/answer']);
     t.eq('body: question, type, tone, max_words', [c.json.question, c.json.type, c.json.tone, c.json.max_words], ['Do you support SSO?', 'compliance', 'concise and technical, for engineering evaluators', 80]);
-    t.eq('X-Team-Token header', c.headers['x-team-token'], TOKEN);
     const row = (await app.ledger())[0];
-    t.eq('row generated from the engine answer', [row.status, row.answer], ['generated', 'ENGINE-ANSWER for: Do you support SSO?']);
-    t.check('engine-supplied citations and coverage are displayed', /engine-kb\.txt/.test(row.src) && row.covPct === 85, `${row.src} / ${row.cov}`);
+    t.eq('the answer, its source, quote and coverage come from the engine', [row.status, row.answer, row.src, row.quotes, row.covPct], ['generated', 'ENGINE-ANSWER for: Do you support SSO?', 'engine-kb.txt', ['“Encryption at rest uses AES-256.”'], 85]);
+    t.eq('so do the claims to check', await (await app.openRow(0)).locator('#claims .kw').allTextContents(), ['ISO 99999']);
+    await app.page.click('[data-src="0"]');
+    await app.page.waitForSelector('#source-dialog[open] mark');
+    t.eq('its citation opens at the passage', await app.page.textContent('#source-text mark'), 'Encryption at rest uses AES-256.');
+    await app.page.click('#source-close');
     t.eq('no direct call to a model provider (the key stays on the server)', [app.calls.anthropic.length, app.calls.openai.length, app.calls.gemini.length], [0, 0, 0]);
-    t.eq('retrieval is server-side: nothing local was sent in a prompt', c.text.includes('REFERENCE MATERIAL'), false);
+    await app.editAnswer(0, 'Edited by hand, ISO 12345.');
+    t.eq('after an edit the old claims are not shown: only the engine could check the new text', await (await app.openRow(0)).locator('#claims').count(), 0);
   });
 
   test('engine.batch-stream', async (t) => {
@@ -100,126 +116,83 @@ module.exports = (test) => {
     await app.goPage('workspace');
     await app.generateAll();
     const b = engineCalls(app, '/batch');
-    t.eq('one /batch call for the whole ledger', b.length, 1);
-    const body = b[0].json;
-    t.eq('streaming requested', body.stream, true);
-    t.eq('every question is sent with id, ref, question, type and max_words', body.questions.map((x) => [x.ref, typeof x.id, typeof x.question, typeof x.type, typeof x.max_words]), [['A1', 'string', 'string', 'string', 'number'], ['B1', 'string', 'string', 'string', 'number'], ['C1', 'string', 'string', 'string', 'number']]);
-    t.eq('tone travels at batch level', typeof body.tone, 'string');
-    const rows = await app.ledger();
-    t.eq('answers from the stream land on the right rows', rows.map((r) => [r.status, r.answer]), [['generated', 'ENGINE-BATCH A1'], ['generated', 'ENGINE-BATCH B1'], ['generated', 'ENGINE-BATCH C1']]);
-    t.match('progress label reports the batch', await app.page.textContent('#gen-label'), /3\s*\/\s*3/);
-    t.check('success toast', !!(await app.toastSeen(/batch complete/i)));
+    t.eq('one /batch call for the whole list, streamed', [b.length, b[0].json.stream, typeof b[0].json.tone], [1, true, 'string']);
+    t.eq('every question is sent with id, ref, question, type and max_words', b[0].json.questions.map((x) => [x.ref, typeof x.id, typeof x.question, typeof x.type, typeof x.max_words]), [['A1', 'string', 'string', 'string', 'number'], ['B1', 'string', 'string', 'string', 'number'], ['C1', 'string', 'string', 'string', 'number']]);
+    t.eq('answers from the stream land on the right rows', (await app.ledger()).map((r) => [r.status, r.answer]), [['generated', 'ENGINE-BATCH A1'], ['generated', 'ENGINE-BATCH B1'], ['generated', 'ENGINE-BATCH C1']]);
+    t.eq('the message counts them', (await app.waitToast(/drafted/)).text, '3 answers drafted');
   });
 
-  test('engine.batch-partial-failure-and-truncated-stream', async (t) => {
-    const app = await ready(t);
+  test('engine.batch-partial-and-truncated', async (t) => {
+    const app = await ready(t), line = (o) => JSON.stringify(o) + '\n', ids = await app.page.evaluate(() => S.questions.map((x) => x.id));
     await app.goPage('workspace');
-    const ids = (await app.ledger()).map((r) => r.id);
-    // A1 ok, B1 error event, C1 "answer" with no text, and no terminal done event
-    app.mock.engine = (req) => {
-      if (new URL(req.url).pathname !== '/batch') return makeDefaults(app).engine(req);
-      const lines = [
-        { kind: 'start', total: 3 },
-        { kind: 'answer', index: 0, id: ids[0], ref: 'A1', answer: 'fine answer', sources: ['x.txt'], coverage: 0.7, missing_terms: [] },
-        { kind: 'error', index: 1, id: ids[1], ref: 'B1', message: 'Upstream 500' },
-        { kind: 'answer', index: 2, id: ids[2], ref: 'C1', answer: '   ', sources: [], coverage: 0.1 },
-      ];
-      return { contentType: 'application/x-ndjson', text: lines.map((l) => JSON.stringify(l)).join('\n') };   // no trailing newline, no done
-    };
+    // one answer, one error, one answer with no text
+    except(app, { '/batch': () => ({ contentType: 'application/x-ndjson', text: line({ kind: 'start', total: 3 }) + line({ kind: 'answer', index: 0, id: ids[0], answer: 'fine answer', sources: ['x.txt'], coverage: 0.7, missing_terms: [] }) + line({ kind: 'error', index: 1, id: ids[1], message: 'Upstream 500' }) + line({ kind: 'answer', index: 2, id: ids[2], answer: '   ', sources: [], coverage: 0.1 }) + JSON.stringify({ kind: 'done' }) }) });
     await app.generateAll();
-    const rows = await app.ledger();
-    t.eq('the good answer is kept; the error event and the empty answer are Failed', rows.map((r) => r.status), ['generated', 'error', 'error']);
-    t.eq('the empty answer was not stored as text', rows[2].answer, '');
-    const texts = (await app.toasts()).map((x) => x.text).join(' | ');
-    t.match('a stream that ends without a done event is called out', texts, /ended early|cut short|incomplete/i);
-    t.match('the summary says how many failed', texts, /2 failed/i);
+    let r = await app.ledger();
+    t.eq('the good answer is kept; the error and the empty answer are Failed', r.map((x) => [x.status, x.answer]), [['generated', 'fine answer'], ['error', ''], ['error', '']]);
+    t.match('each says why', await (await app.openRow(1)).textContent(), /Upstream 500/);
+    await app.waitToast(/1 answer drafted, 2 failed/);
+    // the stream ends after one of the two that are left
+    except(app, { '/batch': () => ({ contentType: 'application/x-ndjson', text: line({ kind: 'answer', index: 0, id: ids[1], answer: 'second go', sources: [], coverage: 0.7 }) }) });
+    await app.generateAll();
+    r = await app.ledger();
+    t.eq('what a cut-off stream delivered is kept, the rest goes back to how it was', r.map((x) => [x.stamp, x.answer]), [['Needs review', 'fine answer'], ['Needs review', 'second go'], ['Failed', '']]);
+    t.check('and the run says that it was cut off', !!(await app.waitToast(/engine stopped before it finished/i)).err);
   });
 
-  test('engine.batch-fails-refused-questions-alone', async (t) => {
+  test('engine.batch-limits', async (t) => {
     // the engine refuses a whole /batch if one question is under 3 or over 4000 characters
     const long = 'Describe how data is encrypted in transit. ' + 'x'.repeat(4000);
-    const app = await ready(t, { questions: [q('A1', 'Do you encrypt data at rest with AES-256?'), q('L1', long), q('S1', 'ab'), q('B1', 'Describe your backup retention policy.')] });
+    const app = await ready(t, { questions: [q('A1', 'Do you encrypt data at rest with AES-256?'), q('L1', long), q('S1', 'ab'), ...Array.from({ length: 101 }, (_, i) => q('R' + (i + 1), `Bulk question number ${i + 1} about encryption policies.`))] });
     await app.goPage('workspace');
     await app.generateAll();
     const b = engineCalls(app, '/batch');
-    t.eq('one /batch call that carries only the questions the engine accepts', b.map((c) => c.json.questions.map((x) => x.ref)), [['A1', 'B1']]);
-    const rows = await app.ledger();
-    t.eq('accepted questions are answered and the two refused ones fail on their own', rows.map((r) => r.status), ['generated', 'error', 'error', 'generated']);
-    t.eq('the answers landed on the right rows', [rows[0].answer, rows[3].answer], ['ENGINE-BATCH A1', 'ENGINE-BATCH B1']);
-    const texts = (await app.toasts()).map((x) => x.text).join(' | ');
-    t.match('a toast names the refused questions and the limits', texts, /2 questions can't go to the engine.*L1.*S1.*3 to 4000/i);
-    t.match('the run reports the two failures instead of claiming success', texts, /2 failed/i);
+    t.eq('102 questions go in two calls of 100 and 2, without the two that would be refused', [b.map((c) => c.json.questions.length), b.some((c) => c.json.questions.some((x) => x.ref === 'L1' || x.ref === 'S1'))], [[100, 2], false]);
+    const st = await app.page.evaluate(() => S.questions.map((x) => x.status));
+    t.eq('those two fail alone, the others are answered', [st[1], st[2], st.filter((s) => s === 'generated').length], ['error', 'error', 102]);
+    t.match('the reason names the limits and the length', await (await app.openRow(1)).textContent(), /takes questions of 3 to 4000 characters; this one has 4,043\. Edit it to be shorter/);
+    t.match('also for one that is too short', await (await app.openRow(2)).textContent(), /this one has 2\. Edit it to be longer/);
   });
 
-  test('a11y.keyboard-ledger-and-dialog', async (t) => {
+  test('engine.stop-a-batch', async (t) => {
     const app = await ready(t);
     await app.goPage('workspace');
-    const second = app.page.locator('#ledger [data-qid]').nth(1);
-    await second.focus();
-    await app.page.keyboard.press('Enter');
-    t.eq('Enter on a question in the list selects it (aria-current)', await second.getAttribute('aria-current'), 'true');
-    t.eq('and opens it in the answer panel', await app.page.textContent('#question-heading'), await second.locator('.q-text').textContent());
-    await app.page.click('#open-settings');
-    t.check('the settings dialog takes focus', await app.page.evaluate(() => document.activeElement && document.activeElement.id === 'settings-dialog'));
-    await app.page.keyboard.press('Escape');
-    t.check('Escape closes it', !(await app.page.$eval('#settings-modal', (m) => m.classList.contains('show'))));
+    except(app, { '/batch': () => ({ delay: 4000, contentType: 'application/x-ndjson', text: '{"kind":"done"}\n' }) });
+    await app.page.click('#generate-all');
+    await app.page.waitForFunction(() => S.questions.every((x) => x.status === 'working'));
+    await app.page.click('#stop-run');
+    await app.settled();
+    t.eq('Stop ends it at once and the questions go back', (await app.ledger()).map((r) => r.stamp), ['To draft', 'To draft', 'To draft']);
+    t.eq('the message says so', (await app.waitToast(/^stopped/i)).text, 'Stopped. 0 answers drafted, 3 left');
   });
 
-  test('engine.batch-all-questions-refused', async (t) => {
-    const app = await ready(t, { questions: [q('S1', 'ab')] });
-    await app.goPage('workspace');
-    await app.generateAll();
-    t.eq('no /batch call is made', engineCalls(app, '/batch').length, 0);
-    t.eq('the row is Failed', (await app.ledger()).map((r) => r.stamp), ['Failed']);
-    const texts = (await app.toasts()).map((x) => x.text).join(' | ');
-    t.check('the engine and its key are not blamed', !/check the engine/i.test(texts), texts);
-  });
-
-  test('engine.batch-splits-over-100-questions', async (t) => {
-    const qs = Array.from({ length: 101 }, (_, i) => q('R' + (i + 1), `Bulk question number ${i + 1} about encryption policies.`));
-    const app = await ready(t, { questions: qs });
-    await app.goPage('workspace');
-    await app.generateAll();
-    const b = engineCalls(app, '/batch');
-    t.eq('101 questions become two batches of 100 and 1', b.map((c) => c.json.questions.length), [100, 1]);
-    const rows = await app.ledger();
-    t.eq('all 101 rows generated', rows.filter((r) => r.status === 'generated').length, 101);
-  });
-
-  test('engine.gap-analysis-uses-search', async (t) => {
+  test('engine.coverage-uses-search', async (t) => {
     const app = await ready(t, { questions: [Q_COVERED(), Q_GAP()] });
     await app.goPage('workspace');
     await app.page.click('#run-gaps');
-    await app.waitToast(/gap analysis complete/i);
+    await app.waitToast(/2 questions your sources don.t cover/i);
     const s = engineCalls(app, '/search');
-    t.eq('one /search per question (no model call)', [s.length, app.calls.anthropic.length], [2, 0]);
-    t.eq('search body carries the question text and k', [s[0].json.query, s[0].json.k], ['Describe how Zyphron attestation is performed and by whom.', 6]);
-    t.eq('coverage from the engine is displayed and flagged', await app.page.textContent('#gap-count'), '2');
-    t.has('engine missing_terms are shown in the gap report', await app.page.textContent('#gap-list'), 'helicopter');
+    t.eq('one /search per question, no model call', [s.map((c) => [c.json.query, c.json.k]).sort(), app.calls.anthropic.length], [[[Q_COVERED().text, 6], [Q_GAP().text, 6]].sort(), 0]);
+    t.eq('the engine\'s coverage counts', await app.page.textContent('#gap-count'), '2');
+    t.has('its missing terms are listed as topics to add', await app.page.textContent('#gap-list'), 'helicopter');
   });
 
-  test('engine.extraction-and-misconfiguration', async (t) => {
+  test('engine.extraction-and-missing-url', async (t) => {
     const app = await ready(t, { questions: [] });
     await app.goPage('workspace');
     await app.page.fill('#rfp-paste', 'RFP text to extract through the engine pass-through route. 1. Do you back up customer data?');
     await app.extract();
     const c = engineCalls(app, '/proxy')[0];
-    t.eq('extraction goes through <engine>/proxy', c.url, ENGINE_BASE + '/proxy');
-    t.check('the pass-through body is an Anthropic messages payload', Array.isArray(c.json.messages) && c.json.messages[0].role === 'user' && c.json.max_tokens >= 8000, `max_tokens=${c.json.max_tokens}`);
+    t.check('extraction goes through <engine>/proxy as an Anthropic messages payload', c.url === ENGINE_BASE + '/proxy' && c.json.messages[0].role === 'user' && c.json.max_tokens >= 8000, `max_tokens=${c.json.max_tokens}`);
     t.eq('no direct api.anthropic.com call from the browser', app.calls.anthropic.length, 0);
     await app.waitLedger(3);
-    t.pass('extracted questions appear in the ledger');
-    // engine chosen but no URL set
     const app2 = await t.app();
     await app2.goto();
     await app2.seed({ docs: DOCS(), questions: [Q_COVERED()] });
     await app2.configure({ provider: 'engine' });
     await app2.goPage('workspace');
-    await app2.clearToasts();
     await app2.page.click('#generate-all');
-    await app2.page.waitForTimeout(400);
-    t.match('engine without a URL is reported, not silently ignored', (await app2.toasts()).map((x) => x.text).join(' | '), /engine url/i);
-    t.eq('and no request is made', app2.calls.engine.length + app2.calls.anthropic.length, 0);
-    t.check('the row is not left stuck drafting', (await app2.ledger())[0].status !== 'working');
+    await app2.page.waitForFunction(() => document.getElementById('settings-dialog').open);
+    t.eq('an engine without its URL opens Settings at that field, and sends nothing', [await app2.page.evaluate(() => document.activeElement.id), await app2.page.textContent('#setup-note-text'), app2.calls.engine.length], ['set-base', 'Enter the engine URL to draft answers.', 0]);
   });
 };

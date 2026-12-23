@@ -21,7 +21,7 @@ const ENGINE_BASE = 'http://127.0.0.1:18851';
 
 /* cfg: what to pass to app.configure(); kind: which mock list records its calls */
 const PROVIDERS = {
-  claude: { cfg: () => ({ provider: 'claude' }), kind: 'anthropic' },
+  claude: { cfg: () => ({ provider: 'claude' }), kind: 'anthropic', app: { inClaude: true } },
   'claude-key': { cfg: (key) => ({ provider: 'claude-key', key }), kind: 'anthropic' },
   gemini: { cfg: (key) => ({ provider: 'gemini', key }), kind: 'gemini' },
   openai: { cfg: (key) => ({ provider: 'openai', key }), kind: 'openai' },

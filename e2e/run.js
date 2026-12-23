@@ -5,7 +5,7 @@
 
     node run.js [--root <dir-containing-index.html>] [--only <substring>] [--jobs N] [--list]
                 [--expect-model <id>] [--strict-model] [--min-answer-tokens N] [--min-extract-tokens N]
-                [--no-cdn-cache] [--headed] [--port N]
+                [--no-cdn-cache] [--headed] [--port N] [--browser chromium|firefox|webkit]
 
   --root defaults to the folder above this one (the repository).
 
@@ -18,7 +18,7 @@
       real network and its bytes are replayed from memory for later contexts (--no-cdn-cache
       sends every request to the network).
     - Every LLM endpoint (Anthropic, Gemini, OpenAI-compatible, team proxy, engine) is mocked
-      with page.route. Google Fonts are stubbed (cosmetic).
+      with page.route.
     - Fixtures (PDF, DOCX, XLSX, CSV, text) are generated at run time; nothing binary is committed.
 */
 const path = require('path');
@@ -53,6 +53,7 @@ function parseArgs(argv) {
     else if (k === '--only') a.only.push(...String(val()).split(',').map((s) => s.trim()).filter(Boolean));
     else if (k === '--jobs') a.jobs = +val();
     else if (k === '--port') a.port = +val();
+    else if (k === '--browser') a.browser = val();
     else if (k === '--expect-model') a.expectModel = val();
     else if (k === '--min-answer-tokens') a.minAnswer = +val();
     else if (k === '--min-extract-tokens') a.minExtract = +val();
@@ -82,7 +83,7 @@ const registry = [];
 const test = (name, fn, opts = {}) => registry.push({ name, fn, opts });
 
 const HARNESS_DIR = __dirname;
-const OUT_DIR = path.join(HARNESS_DIR, 'out');
+const OUT_DIR = process.env.E2E_OUT || path.join(HARNESS_DIR, 'out');
 
 const deepEq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const short = (v, n = 160) => {
@@ -152,12 +153,13 @@ async function main() {
 
   const { startServer } = require('./lib/server');
   const srv = await startServer({ root, harnessDir: HARNESS_DIR, port: cfg.PORT });
-  const { chromium } = require(PLAYWRIGHT_DIR);
-  const browser = await chromium.launch({ headless: !cfg.headed });
+  const kind = require(PLAYWRIGHT_DIR)[args.browser || 'chromium'];
+  if (!kind || !kind.launch) { console.error('unknown browser: ' + args.browser); return 2; }
+  const browser = await kind.launch({ headless: !cfg.headed });
 
   const h = { browser, cfg, origin: srv.origin, serverHits: srv.hits, cdn: new Map(), F: null, lib: null };
   console.log(`# root=${root}`);
-  console.log(`# server=${srv.origin} playwright=${pwVersion()} browser=${browser.version()}`);
+  console.log(`# server=${srv.origin} playwright=${pwVersion()} browser=${kind.name()} ${browser.version()}`);
   console.log(`# expected default model=${cfg.EXPECTED_DEFAULT_MODEL} min answer max_tokens=${cfg.MIN_ANSWER_MAX_TOKENS} min extract max_tokens=${cfg.MIN_EXTRACT_MAX_TOKENS}`);
 
   // helper page: builds fixtures and reads exports back with the real libraries
@@ -204,7 +206,7 @@ async function main() {
     } finally { clearTimeout(timer); }
     // automatic guards: only reported when violated
     for (const a of t.apps) {
-      const issues = a.opts.allowPageErrors ? [] : await a.pageIssues();
+      const issues = a.opts.allowPageErrors ? [] : (await a.pageIssues()).filter((x) => !(a.opts.tolerate && a.opts.tolerate.test(x)));
       if (issues.length) t.fail('guard: no uncaught errors or unhandled promise rejections', short(issues[0], 300));
       if (a.routeErrors && a.routeErrors.length) t.fail('guard: harness routing', short(a.routeErrors[0], 300));
       if (!a.opts.allowUnexpectedHosts && a.unexpected.length && !a.opts.expectUnexpected)

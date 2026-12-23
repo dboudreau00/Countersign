@@ -40,6 +40,9 @@ function defaultAnswerText(ref) {
   return `Yes. **Bold claim** for ${ref}. ANSMARK-${ref}\n\nSecond paragraph mentions max_tokens_limit and *italic note*.\n\n- item one\n- item two`;
 }
 
+/* The same answer as a cell or a CSV shows it: without the Markdown marks. */
+const plainAnswerText = (ref) => defaultAnswerText(ref).replace('**Bold claim**', 'Bold claim').replace('*italic note*', 'italic note');
+
 function extractReply(app, prompt) {
   let r = app.extractReply;
   if (typeof r === 'function') r = r(prompt);
@@ -77,18 +80,25 @@ function makeDefaults(app) {
     }),
     engine: (req) => {
       const p = new URL(req.url).pathname;
-      if (p === '/health') return { json: { ok: true, docs: 3, chunks: 9, model: 'claude-engine-e2e', token_required: false } };
-      if (p === '/ingest') return { json: { ok: true, name: (req.json || {}).name, chars: ((req.json || {}).text || '').length, truncated: false, persisted: true, docs: 1, chunks: 1 } };
-      if (p === '/search') return { json: { query: (req.json || {}).query, coverage: 0.2, sources: [], missing_terms: ['helicopter'], chunks: [] } };
+      // the engine's own documents: a Map the tests can fill; /ingest adds, /forget removes
+      const kb = app.engineDocs || (app.engineDocs = new Map([['engine-kb.txt', 'Held on the server only. Encryption at rest uses AES-256.']]));
+      const b = req.json || {};
+      if (p === '/health') return { json: { ok: true, ready: true, docs: kb.size, chunks: 9, model: 'claude-engine-e2e', token_required: false } };
+      if (p === '/docs') {
+        if (b.name === undefined) return { json: { docs: [...kb].map(([name, text]) => ({ name, chars: text.length })) } };
+        return kb.has(b.name) ? { json: { name: b.name, text: kb.get(b.name) } } : { status: 404, json: { error: { message: 'No such document' } } };
+      }
+      if (p === '/ingest') { const name = /\.(txt|md|csv|json)$/i.test(b.name) ? b.name : b.name + '.txt'; kb.set(name, b.text); return { json: { ok: true, name, chars: b.text.length, truncated: false, persisted: true, docs: kb.size, chunks: 1 } }; }
+      if (p === '/forget') return kb.delete(b.name) ? { json: { ok: true, name: b.name, docs: kb.size, file_removed: true } } : { status: 404, json: { error: { message: 'No such document' } } };
+      if (p === '/search') return { json: { query: b.query, coverage: 0.2, sources: [], quotes: [], missing_terms: ['helicopter'], chunks: [] } };
       if (p === '/proxy') return { json: anthropicMessage(smartText(app, promptOf(req))) };
       if (p === '/answer') {
-        const b = req.json || {};
-        return { json: { answer: `ENGINE-ANSWER for: ${b.question}`, sources: ['engine-kb.txt'], coverage: 0.85, chunks_used: 2, missing_terms: [], model: 'claude-engine-e2e' } };
+        return { json: { answer: `ENGINE-ANSWER for: ${b.question}`, sources: ['engine-kb.txt'], quotes: [{ doc: 'engine-kb.txt', text: 'Encryption at rest uses AES-256.' }], coverage: 0.85, chunks_used: 2, missing_terms: [], unsupported: ['ISO 99999'], model: 'claude-engine-e2e' } };
       }
       if (p === '/batch') {
         const qs = (req.json || {}).questions || [];
         const lines = [{ kind: 'start', total: qs.length }];
-        qs.forEach((q, i) => lines.push({ kind: 'answer', index: i, id: q.id, ref: q.ref, question: q.question, answer: `ENGINE-BATCH ${q.ref}`, sources: ['engine-kb.txt'], coverage: 0.9, missing_terms: [] }));
+        qs.forEach((q, i) => lines.push({ kind: 'answer', index: i, id: q.id, ref: q.ref, question: q.question, answer: `ENGINE-BATCH ${q.ref}`, sources: ['engine-kb.txt'], quotes: [{ doc: 'engine-kb.txt', text: 'Encryption at rest uses AES-256.' }], coverage: 0.9, missing_terms: [], unsupported: [] }));
         lines.push({ kind: 'done', total: qs.length, succeeded: qs.length, failed: 0 });
         return { contentType: 'application/x-ndjson', text: lines.map((l) => JSON.stringify(l)).join('\n') + '\n' };
       }
@@ -97,4 +107,4 @@ function makeDefaults(app) {
   };
 }
 
-module.exports = { DEFAULT_EXTRACT, anthropicMessage, parseAnswerPrompt, defaultAnswerText, makeDefaults, promptOf };
+module.exports = { DEFAULT_EXTRACT, anthropicMessage, parseAnswerPrompt, defaultAnswerText, plainAnswerText, makeDefaults, promptOf };

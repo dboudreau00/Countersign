@@ -1,49 +1,58 @@
 'use strict';
-/* Toast queue with REAL timers (the other tests shorten toast display time). */
-const { Q_COVERED } = require('../lib/common');
+/* Messages, with REAL timers (the other tests shorten their display time). Times are taken
+   inside the page, so a busy machine cannot make a message look shorter or longer. */
+const { DOCS } = require('../lib/common');
 
 module.exports = (test) => {
-  test('toast.queue-shows-every-message-in-order', async (t) => {
+  const visible = (app) => app.page.evaluate(() => { const el = document.getElementById('toast'); return el.classList.contains('show') ? document.getElementById('toast-text').textContent : ''; });
+  const say = (app, ...list) => app.page.evaluate((l) => l.forEach(([msg, err, action]) => toast(msg, !!err, action ? { label: action, run: () => { window.__ran = msg; } } : null)), list);
+  /* What was on screen and for how long: [{ text, ms }], the current one last and without a time. */
+  const record = (app) => app.page.evaluate(() => {
+    const el = document.getElementById('toast'), now = () => (el.classList.contains('show') ? document.getElementById('toast-text').textContent : '');
+    const log = window.__shown = [{ text: now(), at: performance.now() }];
+    new MutationObserver(() => { const text = now(), last = log[log.length - 1]; if (text !== last.text) { last.ms = Math.round(performance.now() - last.at); log.push({ text, at: performance.now() }); } })
+      .observe(el, { attributes: true, childList: true, characterData: true, subtree: true });
+  });
+  const shownFor = async (app, text) => {
+    await app.page.waitForFunction((x) => window.__shown.some((s) => s.text === x && s.ms !== undefined), text, { timeout: 20000 });
+    return app.page.evaluate((x) => window.__shown.find((s) => s.text === x).ms, text);
+  };
+
+  test('toast.an-error-keeps-its-time', async (t) => {
     const app = await t.app({ realToasts: true });
     await app.goto();
-    // no bucket documents: generating raises a warning and then a success toast back to back
-    await app.seed({ docs: [], questions: [Q_COVERED()] });
-    await app.goPage('workspace');
-    // let the "workspace loaded" toast from the seed drain so only this flow's toasts are timed
-    await app.page.waitForFunction(() => !document.getElementById('toast').classList.contains('show'), null, { timeout: 8000 });
-    await app.clearToasts();
-    const seen = [];
-    const start = Date.now();
-    await app.page.click('#generate-all');
-    while (Date.now() - start < 9000 && seen.length < 2) {
-      const txt = await app.page.evaluate(() => {
-        const el = document.getElementById('toast');
-        return el.classList.contains('show') ? el.textContent : '';
-      });
-      if (txt && (!seen.length || seen[seen.length - 1].text !== txt)) seen.push({ text: txt, at: Date.now() - start });
-      await new Promise((r) => setTimeout(r, 60));
-    }
-    t.eq('two distinct toasts were displayed', seen.length, 2);
-    if (seen.length === 2) {
-      t.match('the warning is shown first', seen[0].text, /knowledge base is empty/i);
-      t.match('the success message follows it', seen[1].text, /draft answers generated|generated/i);
-      t.check('the warning stays on screen long enough to read (>= 2s before the next one)', seen[1].at - seen[0].at >= 2000, `${seen[1].at - seen[0].at}ms between them`);
-    }
-    t.check('the warning was not overwritten within the same tick (both are in the recorded log)', (await app.toasts()).length >= 2);
-    await app.page.waitForFunction(() => !document.getElementById('toast').classList.contains('show'), null, { timeout: 8000 });
-    t.pass('the toast hides itself after the queue drains');
+    await record(app);
+    await say(app, ['Something failed', true], ['Then something routine']);
+    t.eq('an error is announced at once by a screen reader', await app.page.getAttribute('#toast', 'role'), 'alert');
+    const failed = await shownFor(app, 'Something failed'), routine = await shownFor(app, 'Then something routine');
+    t.check('it is up for 5 seconds, whatever comes after it', failed >= 5000, failed + ' ms');
+    t.check('a routine message is up for 3', routine >= 3000, routine + ' ms');
+    t.eq('in the order they came, then nothing', await app.page.evaluate(() => window.__shown.map((s) => s.text)), ['', 'Something failed', 'Then something routine', '']);
   });
 
-  test('toast.errors-are-styled-and-held-longer', async (t) => {
+  test('toast.undo-appears-at-once', async (t) => {
     const app = await t.app({ realToasts: true });
     await app.goto();
-    await app.goPage('export');
-    await app.page.click('#download-btn');
-    await app.page.waitForFunction(() => document.getElementById('toast').classList.contains('err'), null, { timeout: 3000 });
-    t.pass('an error toast gets the err style');
-    const t0 = Date.now();
-    await app.page.waitForFunction(() => !document.getElementById('toast').classList.contains('show'), null, { timeout: 9000 });
-    const held = Date.now() - t0;
-    t.check('error toasts stay up longer than 3.2s', held >= 3000, `${held}ms remaining after first seen`);
+    await app.seed({ docs: DOCS(), questions: [] });
+    await record(app);
+    // a routine message on screen, another with a button waiting, then a removal: all in one
+    // task, so nothing but the page decides the order and the times
+    await app.page.evaluate(() => { toast('Workspace loaded'); toast('9 answers drafted', false, { label: 'Review', run() {} }); [...document.querySelectorAll('#doc-list [data-del]')].find((b) => /kb-security\.txt/.test(b.closest('tr').textContent)).click(); });
+    await app.page.waitForFunction(() => window.__shown.length > 1);
+    const shown = await app.page.evaluate(() => window.__shown.slice(-2));
+    t.eq('Undo is next, ahead of what was waiting', shown[1].text, 'Removed kb-security.txt');
+    t.check('and at once', shown[0].ms < 1000, shown[0].ms + ' ms');
+    await app.page.hover('#toast');
+    await app.page.waitForTimeout(8500);
+    t.eq('the pointer over it holds it', await visible(app), 'Removed kb-security.txt');
+    await say(app, ['A later message']);
+    await app.page.waitForTimeout(400);
+    t.eq('and nothing takes its place under the pointer', await visible(app), 'Removed kb-security.txt');
+    await app.page.click('#toast-action');
+    t.eq('Undo works', (await app.docRows()).length, 2);
+    await say(app, ['Closed by hand']);
+    await app.page.waitForFunction(() => document.getElementById('toast-text').textContent === 'Closed by hand');
+    await app.page.click('#toast-close');
+    t.eq('a message can be dismissed', await visible(app), '');
   });
 };
