@@ -16,6 +16,9 @@
  *   recall@k      share of the case's anchors that appear somewhere in the top-k chunks
  *   mrr           1 / rank of the first relevant chunk
  *   gap_accuracy  does coverage < gap_threshold agree with whether the case is a known gap
+ *   cited_ok      share of recorded answers whose first cited source holds one of the case's anchors
+ *   plain_*       the same retrieval numbers for a second vendor whose documentation avoids the
+ *                 words buyers use ("we copy databases every fifteen minutes")
  *   groundedness  share of the answer's specific claims (figures, standards, names) that the
  *                 retrieved context or the question actually contains (see eval/groundedness.js)
  *   must_mention / must_not_mention / verdict_not   answer correctness checks from cases.json
@@ -34,6 +37,7 @@ const opt = (n, d) => { const i = args.indexOf(n); return i >= 0 && args[i + 1] 
 const ROOT = __dirname;
 const CASES_FILE = path.resolve(ROOT, opt("--cases", "cases.json"));
 const CORPUS_DIR = path.resolve(ROOT, opt("--corpus", "corpus"));
+const PLAIN = { cases: path.join(ROOT, "cases-plain.json"), corpus: path.join(ROOT, "corpus-plain") };
 const BASELINE_FILE = path.resolve(ROOT, "baseline.json");
 const ANSWERS_FILE = path.resolve(ROOT, "answers.json");
 const EPS = 0.001;
@@ -55,21 +59,18 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
    operating system ran the checkout. */
 const normaliseText = (t) => (t.charCodeAt(0) === 0xFEFF ? t.slice(1) : t).replace(/\r\n?/g, "\n");
 
-function loadCorpus() {
-  engine.KB.docs.clear();
-  const files = fs.readdirSync(CORPUS_DIR).filter((f) => /\.(txt|md|csv|json)$/i.test(f)).sort();
-  for (const f of files) engine.addDoc(f, normaliseText(fs.readFileSync(path.join(CORPUS_DIR, f), "utf8")), false);
-  const log = console.log;
-  if (JSON_OUT) console.log = console.error;   // the engine logs its index summary to stdout
-  try { engine.reindex(); } finally { console.log = log; }
+function loadCorpus(dir) {
+  engine.KB.clear();
+  const files = fs.readdirSync(dir).filter((f) => /\.(txt|md|csv|json)$/i.test(f)).sort();
+  for (const f of files) engine.addDoc(f, normaliseText(fs.readFileSync(path.join(dir, f), "utf8")), false);
   return files;
 }
 
-function loadCases() {
-  const spec = JSON.parse(fs.readFileSync(CASES_FILE, "utf8"));
+function loadCases(file) {
+  const spec = JSON.parse(fs.readFileSync(file, "utf8"));
   const problems = [];
   const ids = new Set();
-  const corpusText = norm([...engine.KB.docs.values()].join("\n"));
+  const corpusText = norm([...engine.KB.docs.values()].map((d) => d.text).join("\n"));
   for (const c of spec.cases) {
     if (!c.id || !c.question) problems.push(`case without id/question: ${JSON.stringify(c).slice(0, 80)}`);
     if (ids.has(c.id)) problems.push(`duplicate case id ${c.id}`);
@@ -80,14 +81,14 @@ function loadCases() {
       for (const a of c.anchors || []) if (!corpusText.includes(norm(a))) problems.push(`${c.id}: anchor "${a}" appears nowhere in the corpus`);
     }
   }
-  if (problems.length) { console.error("cases.json problems:\n  " + problems.join("\n  ")); process.exit(2); }
+  if (problems.length) { console.error(path.basename(file) + " problems:\n  " + problems.join("\n  ")); process.exit(2); }
   return spec;
 }
 
 /* ------------------------------------------------------------------ retrieval metrics */
 function evalRetrieval(c, ks, gapThreshold) {
-  const r = engine.retrieve(c.question);
-  const out = { id: c.id, gap: !!c.gap, coverage: r3(r.coverage), missing_terms: r.missing_terms,
+  const r = engine.KB.retrieve(c.question);
+  const out = { id: c.id, gap: !!c.gap, coverage: r3(r.coverage), missing_terms: r.missingTopics,
     predicted_gap: r.coverage < gapThreshold, retrieval: r };
   out.gap_correct = out.predicted_gap === out.gap;
   if (!c.gap) {
@@ -105,6 +106,14 @@ function evalRetrieval(c, ks, gapThreshold) {
   return out;
 }
 
+function aggregate(results, ks) {
+  const covered = results.filter((r) => !r.gap), agg = {};
+  for (const k of ks) { agg["p@" + k] = r3(mean(covered.map((r) => r.precision[k]))); agg["r@" + k] = r3(mean(covered.map((r) => r.recall[k]))); }
+  agg.mrr = r3(mean(covered.map((r) => r.rr)));
+  agg.gap_accuracy = r3(mean(results.map((r) => (r.gap_correct ? 1 : 0))));
+  return agg;
+}
+
 /* ------------------------------------------------------------------ answer checks */
 function evalAnswer(c, answer, retrieval) {
   const a = norm(answer);
@@ -112,7 +121,10 @@ function evalAnswer(c, answer, retrieval) {
   const mention = (c.must_mention || []).map((m) => ({ phrase: m, ok: a.includes(norm(m)) }));
   const forbidden = (c.must_not_mention || []).filter((m) => a.includes(norm(m)));
   const verdictOk = !c.verdict_not || !new RegExp("^\\s*" + c.verdict_not + "\\b", "i").test(answer);
+  const cited = engine.KB.cite(answer, retrieval.ranked).sources;
+  const first = cited.length ? norm(engine.KB.docs.get(cited[0]).text) : "";
   return {
+    cited, cited_ok: c.gap ? null : c.anchors.some((x) => first.includes(norm(x))),
     groundedness: r3(g.score), unsupported: g.unsupported, flagged_sentences: g.flagged_sentences, sentences: g.sentences,
     mention_rate: mention.length ? r3(mention.filter((m) => m.ok).length / mention.length) : 1,
     missing_mentions: mention.filter((m) => !m.ok).map((m) => m.phrase),
@@ -157,7 +169,8 @@ const METRICS = [
   { key: "r@3", higher: true }, { key: "r@5", higher: true }, { key: "mrr", higher: true },
   { key: "gap_accuracy", higher: true },
   { key: "groundedness", higher: true }, { key: "mention_rate", higher: true },
-  { key: "answers_ok", higher: true }, { key: "forbidden_hits", higher: false },
+  { key: "answers_ok", higher: true }, { key: "forbidden_hits", higher: false }, { key: "cited_ok", higher: true },
+  { key: "plain_p@1", higher: true }, { key: "plain_r@3", higher: true }, { key: "plain_mrr", higher: true }, { key: "plain_gap_accuracy", higher: true },
 ];
 
 function compare(current, baseline) {
@@ -180,8 +193,15 @@ function compare(current, baseline) {
 
 /* ------------------------------------------------------------------ main */
 (async () => {
-  const files = loadCorpus();
-  const spec = loadCases();
+  // the second vendor first: the main corpus has to stay loaded for the answer checks
+  let plain = null;
+  if (CASES_FILE === path.join(ROOT, "cases.json")) {
+    loadCorpus(PLAIN.corpus);
+    const p = loadCases(PLAIN.cases);
+    plain = p.cases.map((c) => evalRetrieval(c, p.k || [1, 3, 5], p.gap_threshold ?? 0.4));
+  }
+  const files = loadCorpus(CORPUS_DIR);
+  const spec = loadCases(CASES_FILE);
   const ks = spec.k || [1, 3, 5];
   const gapThreshold = spec.gap_threshold ?? 0.4;
   const report = { corpus: files, cases: spec.cases.length, k: ks, gap_threshold: gapThreshold, results: [], aggregates: {} };
@@ -189,10 +209,8 @@ function compare(current, baseline) {
   // 1. retrieval tier (deterministic)
   const results = spec.cases.map((c) => evalRetrieval(c, ks, gapThreshold));
   const covered = results.filter((r) => !r.gap);
-  const agg = {};
-  for (const k of ks) { agg["p@" + k] = r3(mean(covered.map((r) => r.precision[k]))); agg["r@" + k] = r3(mean(covered.map((r) => r.recall[k]))); }
-  agg.mrr = r3(mean(covered.map((r) => r.rr)));
-  agg.gap_accuracy = r3(mean(results.map((r) => (r.gap_correct ? 1 : 0))));
+  const agg = aggregate(results, ks);
+  if (plain) for (const [k, v] of Object.entries(aggregate(plain, [1, 3]))) agg["plain_" + k] = v;
 
   // 2. scorer self-tests (deterministic)
   const selfTests = G.selfTest();
@@ -239,6 +257,8 @@ function compare(current, baseline) {
       agg.mention_rate = r3(mean(scored.map((a) => a.mention_rate)));
       agg.answers_ok = r3(mean(scored.map((a) => (a.ok ? 1 : 0))));
       agg.forbidden_hits = scored.reduce((n, a) => n + a.forbidden.length, 0);
+      agg.cited_ok = r3(mean(scored.filter((a) => a.cited_ok !== null).map((a) => (a.cited_ok ? 1 : 0))));
+      agg.sources_cited = r3(mean(scored.map((a) => a.cited.length)));
       agg.answers_scored = scored.length;
     }
     // mutation check: an invention appended to a real answer must be flagged on that answer's
@@ -251,6 +271,7 @@ function compare(current, baseline) {
   }
   report.aggregates = agg;
   report.results = results.map(({ retrieval, ...rest }) => rest);   // drop the bulky context from the report
+  if (plain) report.plain_results = plain.map(({ retrieval, ...rest }) => rest);
   report.self_tests = selfTests;
   report.answers = answersMeta;
 
@@ -260,7 +281,7 @@ function compare(current, baseline) {
 
   if (JSON_OUT) { console.log(JSON.stringify({ ...report, comparison: cmp.rows }, null, 2)); }
   else {
-    console.log(`\ncorpus: ${files.length} docs, ${engine.KB.chunks.length} chunks   cases: ${spec.cases.length} (${covered.length} covered, ${results.length - covered.length} gaps)\n`);
+    console.log(`\ncorpus: ${files.length} docs, ${engine.KB.chunks} chunks   cases: ${spec.cases.length} (${covered.length} covered, ${results.length - covered.length} gaps)\n`);
     const hdr = ["case".padEnd(20), "cov", "gap", ...ks.map((k) => "P@" + k), ...ks.map((k) => "R@" + k), "RR", answers ? "ground mention ok" : ""].join("  ");
     console.log(hdr);
     for (const r of results) {
@@ -277,6 +298,11 @@ function compare(current, baseline) {
         if (!r.answer.verdict_ok) notes.push("verdict opened with " + byIdVerdict(spec, r.id));
         console.log("    " + notes.join(" | "));
       }
+    }
+    if (plain) {
+      const wrong = plain.filter((r) => !r.gap_correct);
+      console.log(`\nsecond vendor, plain wording: ${plain.length} cases, ${wrong.length} judged wrongly` +
+        wrong.map((r) => `\n  ${r.id.padEnd(20)} ${pct(r.coverage)}  ${r.gap ? "should be a gap" : "is covered"}`).join(""));
     }
     console.log(`\nscorer self-tests: ${selfTests.length - selfFail.length}/${selfTests.length} pass` +
       (selfFail.length ? "\n  " + selfFail.map((t) => `FAIL ${t.name}: ${t.detail}`).join("\n  ") : ""));

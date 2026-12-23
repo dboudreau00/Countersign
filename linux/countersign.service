@@ -1,0 +1,45 @@
+[Unit]
+Description=Countersign RFP Studio (web app and answer engine)
+Documentation=https://github.com/dboudreau00/Countersign
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=countersign
+Group=countersign
+EnvironmentFile=/etc/countersign/countersign.env
+ExecStart=@NODE@ /opt/countersign/server.js
+WorkingDirectory=/opt/countersign
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+
+# The process reads /opt/countersign and the env file, and writes only its knowledge base.
+StateDirectory=countersign
+StateDirectoryMode=0750
+ReadWritePaths=/var/lib/countersign
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0027
+# Node's JIT needs writable executable memory, so MemoryDenyWriteExecute stays off.
+
+[Install]
+WantedBy=multi-user.target

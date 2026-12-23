@@ -214,6 +214,7 @@ patch("doctype and head open",
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Countersign: RFP Response Studio</title>
 `, `<title>Countersign</title>
+<meta name="claude:search" content="Countersign drafts answers to RFPs, RFIs and security questionnaires from the documents you add to it. Load policies, product documents and past answers, import the questionnaire, review each drafted answer beside the passage it cites, then export to Word, Excel or the issuer's own spreadsheet. A list of questions on the left, the answer on the right. Also known as an RFP response tool or proposal assistant.">
 `);
 const libs = html.match(/(<script src="https:\/\/cdnjs[^\n]+\n<script src="https:\/\/cdn\.sheetjs[^\n]+\n<script src="https:\/\/cdn\.jsdelivr[^\n]+\n)<style>/);
 if(!libs) fail("library script tags not found before <style>");
@@ -224,58 +225,40 @@ const libTags = libs[1].replace(
 if(libTags === libs[1]) fail("SheetJS tag not rewritten");
 patch("head close, body open", "</style>\n</head>\n<body>\n", "</style>\n" + libTags);
 patch("body and html close", "</script>\n</body>\n</html>", "</script>");
+patch("lang", "const MISSING_LIBS = [];", `document.documentElement.lang = "en";      // the publisher's html tag carries none
+const MISSING_LIBS = [];`);
 
-// --- styles: one-screen height inside the frame's safe-area padding; the in-page dialog
+// --- one screen high inside the frame's safe-area padding
 patch("shell height", ".shell{display:flex;height:100vh;height:100dvh}", ".shell{display:flex;height:100%}");
-// the storage note can be longer than the original one-liner: let it wrap instead of squeezing the drop target
-patch("drop note wraps", ".drop-note{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}",
-  ".drop-note{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);max-width:280px}");
-// and lets the row wrap, so a narrow drop zone puts the note under the target instead of squeezing it
-patch("drop row wraps", ".drop{display:flex;align-items:center;gap:16px;", ".drop{display:flex;flex-wrap:wrap;align-items:center;gap:16px;");
-patch("dialog styles", "@media (prefers-reduced-motion:reduce)", String.raw`/* ---------- in-page dialog (the frame shows no confirm or prompt dialogs) ---------- */
-.dlg-back{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;padding:16px;background:var(--scrim);animation:fade .2s ease}
-.dlg{width:100%;max-width:440px;max-height:100%;overflow:auto;padding:20px;border:1px solid var(--line);border-radius:12px;background:var(--surface);box-shadow:0 16px 40px rgba(0,0,0,.18)}
-.dlg h2{font-size:16px;font-weight:600;letter-spacing:-.01em;margin-bottom:8px}
-.dlg p{color:var(--muted);white-space:pre-line;margin-bottom:8px}
-.dlg textarea{width:100%;margin-top:2px}
-.dlg-foot{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:16px}
-.btn.primary.danger{background:var(--danger);color:var(--bg)}
-@media (min-width:768px){.drop-main{flex-basis:240px}}   /* row layouts only: phones stack the drop zone */
-@media (prefers-reduced-motion:reduce)`);
 
-// --- markup: one provider, no engine, no directory file, storage copy set at boot
+// --- one provider, and no file next to the page
 for(const v of ["claude-key", "gemini", "openai", "proxy", "engine"]){
-  const re = new RegExp(`\\n *<label class="chip"><input type="radio" name="provider" value="${v}"><span>[^<]*</span></label>`);
-  const m = html.match(re);
+  const m = html.match(new RegExp(`\\n *<label class="chip"><input type="radio" name="provider" value="${v}"><span>[^<]*</span></label>`));
   if(!m) fail("provider chip not found: " + v);
   patch("provider chip " + v, m[0], "");
 }
-patch("engine section hidden", `<section class="set-sec">
-        <div class="set-head">
-          <h3>Answer engine</h3>`, `<section class="set-sec" hidden>
-        <div class="set-head">
-          <h3>Answer engine</h3>`);
-patch("workspace file copy",
-  `<p class="set-desc">Share one knowledge base with your team. Place countersign-data.json next to index.html and it loads automatically for new visitors. To share one API key too, deploy proxy.php or proxy.js and choose Team proxy.</p>`,
-  `<p class="set-desc">Save your sources and questions as countersign-data.json, or load one exported from another copy of Countersign. Loading replaces this workspace.</p>`);
+patch("always inside Claude", "const IN_CLAUDE = !!(window.claude || window.storage);", "const IN_CLAUDE = true;");
+patch("only the built-in provider", `  } else if(IN_CLAUDE) S.settings.provider = "claude";
+`, `  }
+  // the frame blocks every other address, so Claude through the viewer's account is the one provider
+  Object.assign(S.settings, { provider: "claude", base: "", model: "" });
+`);
+patch("provider hint", `claude: "Runs on your Claude account. No key needed.",`,
+  `claude: "Runs on your Claude account. Claude asks for your permission before the first draft.",`);
+patch("workspace file copy", " in one file, without keys. Next to index.html it loads for new visitors.</p>", " in one file, to keep or to move to another copy of Countersign.</p>");
 patch("load from site hidden", `id="ws-fetch">`, `id="ws-fetch" hidden>`);
-patch("drop note id", `<i data-ic="lock" class="sm"></i>Parsed in your browser. Nothing is uploaded.</p>`,
-  `<i data-ic="lock" class="sm"></i><span id="drop-note-text">Parsed in your browser. Nothing is uploaded.</span></p>`);
-patch("kb note id", `<p class="note">Sources persist between sessions on this device.</p>`,
-  `<p class="note" id="kb-note">Sources persist between sessions on this device.</p>`);
+patch("no directory file on a first visit", "  if(firstVisit) await fetchDirectoryFile(true);       // a copy of the app may ship with a knowledge base\n", "");
+patch("drop note", `    : "Files stay in this browser. A draft sends only the passages it needs to your AI provider.";`,
+  `    : backend.name === "account" ? "Read in this browser and saved to your Claude account, where only you can see them."
+    : "Files stay in this browser. A draft sends only the passages it needs to Claude.";`);
 
-// --- script: language (the publisher's <html> carries none)
-patch("lang", "const MISSING_LIBS = [];", `document.documentElement.lang = "en";
-const MISSING_LIBS = [];`);
-
-// --- pdf.js from the artifact's own files
-const pdfStart = html.indexOf("/* pdf.js has shipped only as ES modules since v4");
-const pdfEnd = html.indexOf("  return pdfjsPromise;\n}\n", pdfStart);
-if(pdfStart < 0 || pdfEnd < 0) fail("pdf.js loader not found");
-html = html.slice(0, pdfStart) + String.raw`/* pdf.js has shipped only as ES modules since v4, so it is imported on first use. The
-   artifact frame blocks fetch(), so both files are published next to this page, checked
-   against the repository's SRI pins when the edition is built (make-artifact.mjs).
-   The legacy build is the one that supports the browsers procurement teams actually run. */
+// --- pdf.js from the artifact's own files; the typefaces by address, because the frame blocks fetch()
+const from = html.indexOf("/* pdf.js has shipped only as ES modules since v4"), to = html.indexOf('const APP_VERSION = "');
+const fonts = [...html.slice(from, to).matchAll(/family: "([^"]+)", weight: "([^"]+)", url: "([^"]+)"/g)].map(([, family, weight, url]) => ({ family, weight, url }));
+if(from < 0 || to < from || fonts.length !== 2) fail("pdf.js loader or fonts not found");
+html = html.slice(0, from) + String.raw`/* pdf.js has shipped only as ES modules since v4, so it is imported on first use. Both files
+   are published next to this page, checked against the repository's SRI pins when the edition
+   is built (make-artifact.mjs). */
 const PDFJS = { lib: "vendor/pdfjs/pdf.min.mjs", worker: "vendor/pdfjs/pdf.worker.min.mjs" };
 let pdfjsPromise = null;
 function loadPdfjs(){
@@ -286,21 +269,25 @@ function loadPdfjs(){
       return lib;
     })().catch(err => { pdfjsPromise = null; throw err; });
   }
-` + html.slice(pdfEnd);
+  return pdfjsPromise;
+}
+const FONTS = ${JSON.stringify(fonts)};
+async function loadFonts(){
+  for(const f of FONTS){
+    try{ document.fonts.add(await new FontFace(f.family, "url(" + f.url + ")", { weight: f.weight }).load()); }
+    catch(e){ /* the system font stays */ }
+  }
+}
 
-// --- persistence: the viewer's private store in Claude, then this browser, then memory
-patch("backend is replaceable", "const backend = (() => {", "let backend = (() => {");
-patch("claude storage backend", `    del: async k => { delete mem[k]; } };
-})();
-const store = {`, String.raw`    del: async k => { delete mem[k]; } };
-})();
-/* Inside Claude, work is saved to the artifact's own store under the viewer's private
+` + html.slice(to);
+
+// --- saving: the viewer's private store in Claude, then this browser, then memory
+patch("account storage", "async function chooseBackend(){\n  if(window.storage && window.storage.get) return claudeBackend();\n  return ", String.raw`/* Inside Claude, work is saved to the artifact's own store under the viewer's private
    data/users/<id>/ path, which nobody else who opens the artifact can read, the owner
    included. A stored document holds at most 256 KB, so a long value is split into parts
    written under a fresh version, then published by writing the key's head document; a
    reader never sees half a value. This browser's storage is the fallback when the store
    is unavailable here (signed out, outside Claude) or refuses a write. */
-const browserBackend = backend;
 const DB_PART_BYTES = 240000;
 const _utf8 = new TextEncoder();
 function splitForDb(v){
@@ -323,7 +310,7 @@ async function dbTry(fn){
   try{ return await fn(); }
   catch(e){
     if(!e || e.code !== "unavailable") throw e;
-    await new Promise(r => setTimeout(r, 300 + Math.random() * 700));   // once, as the store asks
+    await sleep(300 + Math.random() * 700);   // once, as the store asks
     return fn();
   }
 }
@@ -340,7 +327,11 @@ function dbBackend(col){
     async get(k){
       for(let attempt = 0; attempt < 2; attempt++){
         const snap = await dbTry(() => head(k).get());
-        if(!snap.exists) return null;
+        if(!snap.exists){
+          // nothing in the cache is not the same as nothing in the account
+          if(snap.metadata && snap.metadata.fromCache) throw new Error("no answer from your Claude account");
+          return null;
+        }
         const d = snap.data();
         if(typeof d.v === "string") return d.v;
         if(typeof d.n !== "number" || typeof d.ver !== "string") return null;
@@ -348,7 +339,7 @@ function dbBackend(col){
         if(parts.every(p => p.exists && typeof p.data().v === "string")) return parts.map(p => p.data().v).join("");
         // replaced by another tab or device while this read was in flight: read the new head
       }
-      throw new Error("Couldn't read " + k + " from your Claude account");
+      throw new Error("could not read " + k + " from your Claude account");
     },
     async set(k, v){
       const before = await dbTry(() => head(k).get());
@@ -377,90 +368,63 @@ function dbBackend(col){
   };
 }
 function storeFlag(v){ try{ if(v) localStorage.setItem("cs-store-mode", v); return localStorage.getItem("cs-store-mode"); }catch(e){ return null; } }
-const backendReady = (async () => {
-  if(!(window.claude && typeof window.claude.use === "function")) return;
-  if(storeFlag() === "browser") return;   // this account could not save here on an earlier visit
+async function accountBackend(){
+  if(!(window.claude && typeof window.claude.use === "function")) return null;
+  if(storeFlag() === "browser") return null;         // this account could not save here on an earlier visit
   try{
-    const [db, user] = await Promise.all([window.claude.use("db"), window.claude.use("user")]);
-    if(!db || !user) return;
+    // a view that nobody answers can take a minute to say so
+    const [db, user] = await Promise.race([Promise.all([window.claude.use("db"), window.claude.use("user")]), sleep(10000).then(() => [])]);
     // the private subtree inherits the shared write level, so a view-only member cannot save
-    if((await user.can("data.write")) === false) return;
-    const id = await user.id();
-    if(id) backend = dbBackend(db.collection("data/users/" + id));
+    const id = db && user && (await user.can("data.write")) !== false ? await user.id() : "";
+    if(id) return dbBackend(db.collection("data/users/" + id));
   }catch(e){ console.warn("Claude storage unavailable", e); }
-})();
-const STORE_COPY = {
-  account: { desc: "Work is saved privately to your Claude account. Each person who opens Countersign has their own workspace.",
-             drop: "Parsed in your browser. The text is saved to your Claude account.",
-             kb: "Sources are saved to your Claude account." },
-  local: { desc: "Claude storage isn't available in this view, so work is saved in this browser only. Export the workspace file to keep a copy.",
-           drop: "Parsed in your browser. Nothing is uploaded.",
-           kb: "Sources persist between sessions on this device." },
-  memory: { desc: "Browser storage is blocked, so work lasts only while this tab is open. Export the workspace file to keep it.",
-            drop: "Parsed in your browser. Nothing is uploaded.",
-            kb: "Sources last only while this tab is open." }
-};
-function showStorageMode(){
-  const copy = STORE_COPY[backend.name] || STORE_COPY.local;
-  $("store-label").textContent = "storage: " + backend.label;
-  $("store-sub").textContent = backend.name === "memory" ? "Memory only, not saved" : "Stored in " + backend.label;
-  $("store-sub").classList.toggle("warn", backend.name === "memory");
-  $("store-desc").textContent = copy.desc;
-  $("drop-note-text").textContent = copy.drop;
-  $("kb-note").textContent = copy.kb;
+  toast("Your Claude storage isn't available in this view, so work is kept in this browser");
+  return null;
 }
-/* A refused write ends saving to the account for this visit, and the flag keeps later
-   visits on this browser so they open the work saved here. */
-function accountRefused(e){
+/* A refused write ends saving to the account for this visit, and the flag keeps later visits
+   on this browser, so they open the work saved here. */
+async function accountRefused(e){
   const code = e && e.code;
   if(code === "quota_exceeded"){
-    toast("Your Claude storage for Countersign is full. Export the workspace file (Settings), then remove sources you no longer need", true);
+    toast("Your Claude storage for Countersign is full. Export the workspace file in Settings, then remove sources you no longer need", true);
     return false;
   }
   if(!["invalid_argument", "not_granted", "revoked", "capability_disabled", "capability_removed"].includes(code)) return false;
-  backend = browserBackend; storeFlag("browser"); showStorageMode();
+  backend = (await browserBackend()) || localBackend() || memoryBackend();
+  storeFlag("browser"); showStorage();
   toast("Your Claude account isn't saving for this page, so work is kept in this browser", true);
+  // everything this tab holds goes to the new place, not only what is being saved right now
+  _kbIds = new Set(); _kbRev = "";
+  if(S.docs.length) persistDocs();
+  if(rfpId){
+    const id = rfpId, now = new Date().toISOString();
+    changeRfps(list => (list.some(r => r.id === id) ? list : [{ id, name: rfpTitle(), at: now, total: S.questions.length, approved: 0 }, ...list]));
+    setTimeout(() => { if(rfpId === id){ persistQs(); store.save(rfpKey("meta"), S.meta); store.save(rfpKey("books"), S.books); } }, 0);
+  }
   return true;
 }
-const store = {`);
-patch("save falls back from the account", `    try{ await backend.set(key, json); return true; }
-    catch(e){
-      console.warn("persist failed", e);`, `    try{ await backend.set(key, json); return true; }
-    catch(e){
-      console.warn("persist failed", e);
-      if(backend.name === "account" && accountRefused(e)){
-        try{ await backend.set(key, json); return true; }catch(e2){ console.warn("persist failed", e2); }
-      }`);
-patch("knowledge base save copy", "Couldn't save the whole knowledge base to browser storage. Export the workspace file (Settings) to keep it",
-  "Couldn't save the whole knowledge base. Export the workspace file (Settings) to keep it");
-patch("boot waits for storage", `  $("store-label").textContent = "storage: " + backend.label;
-  $("store-sub").textContent = backend.name === "memory" ? "Memory only, not saved" : "Stored in " + backend.label;
-  $("store-sub").classList.toggle("warn", backend.name === "memory");
-  if(backend.name === "claude") $("store-desc").textContent = "Work is saved to your Claude storage.";
-  if(backend.name === "memory") $("store-desc").textContent = "Browser storage is blocked, so work lasts only while this tab is open. Export the workspace file to keep it.";
-`, `  await backendReady;
-  showStorageMode();
+async function chooseBackend(){
+  if(window.storage && window.storage.get) return claudeBackend();
+  return (await accountBackend()) || `);
+patch("save falls back from the account", `    catch(e){ store.notSaved(key, e); return false; }
+`, `    catch(e){
+      if(backend.name === "account" && await accountRefused(e)) try{ await backend.set(key, json); return true; }catch(e2){ e = e2; }
+      store.notSaved(key, e);
+      return false;
+    }
 `);
-patch("only the built-in provider", `    if(typeof S.settings.model !== "string") S.settings.model = "";
-  }
-`, `    if(typeof S.settings.model !== "string") S.settings.model = "";
-  }
-  // the frame blocks every outbound request, so Claude through the viewer's account is the one provider
-  S.settings.provider = "claude"; S.settings.base = ""; S.settings.model = "";
-`);
-patch("no directory file on a first visit", "  else await fetchDirectoryFile(false);   // fresh visitor on self-hosted copy \u2192 try the directory file\n",
-  "  // the artifact publishes no countersign-data.json, so a first visit starts empty\n");
+patch("storage copy", `    : "Export the workspace file for a copy, or to move to another computer.";
+}`, `    : backend.name === "account" ? "Each person who opens Countersign has their own work, which nobody else can see."
+    : "Export the workspace file for a copy, or to move to another computer.";
+}`);
 
 // --- AI: the viewer's own Claude account through the sample capability
-patch("provider hint", `claude: "Built into Claude.ai, where no key is needed",`,
-  `claude: "Runs on your Claude account, so no API key is needed. Claude asks for your permission before the first draft.",`);
-patch("sample provider", "async function askAI(prompt, opts){", String.raw`/* The frame blocks every outbound request, so Claude answers through the viewer's own
-   account (the sample capability). Nothing is retried automatically: a failure that will
-   repeat (permission, account, usage limit) stops a batch, the rest are drafted again by hand. */
+patch("sample provider", "async function askAIOnce(prompt, { maxTokens = ANSWER_TOKENS, stop } = {}){\n", String.raw`/* The frame blocks every outbound request, so Claude answers through the viewer's own
+   account (the sample capability). A failure that will repeat (permission, account, usage
+   limit) is fatal: it ends a run, and nothing is retried automatically. */
 const sampleCap = (window.claude && typeof window.claude.use === "function")
   ? window.claude.use("sample").catch(() => null) : Promise.resolve(null);
 const SAMPLE_STOP = new Set(["not_granted", "sampling_disabled", "not_declared", "capability_disabled", "capability_removed", "session_expired", "rate_limited"]);
-let aiStopReason = "";
 function sampleMessage(code){
   switch(code){
     case "not_granted": return "Claude isn't allowed for this page. Allow it from the page's Permissions menu, then draft again";
@@ -474,161 +438,44 @@ function sampleMessage(code){
     default: return "Claude couldn't answer (" + (code || "unknown error") + ")";
   }
 }
-async function askClaudeSample(prompt){
+async function askClaudeSample(prompt, stop){
   const sample = await sampleCap;
-  if(!sample) throw new Error("Claude isn't available here. Open Countersign in Claude to draft answers");
-  try{
-    const { text } = await sample(prompt, { modelTier: "default" });
-    return text;
-  }catch(e){
-    const code = e && e.code;
-    const msg = sampleMessage(code);
-    if(SAMPLE_STOP.has(code)) aiStopReason = msg;
-    throw new Error(msg);
-  }
+  if(!sample) throw new CallError("Claude isn't available here. Open Countersign in Claude to draft answers", { fatal: true });
+  const c = new AbortController(), halt = () => c.abort();
+  if(stop){ if(stop.aborted) throw new Stopped(); stop.addEventListener("abort", halt); }
+  try{ return (await sample(prompt, { modelTier: "default", signal: c.signal })).text; }
+  catch(e){
+    if(stop && stop.aborted) throw new Stopped();
+    throw new CallError(sampleMessage(e && e.code), { fatal: SAMPLE_STOP.has(e && e.code) });
+  }finally{ if(stop) stop.removeEventListener("abort", halt); }
 }
-
-async function askAI(prompt, opts){`);
-patch("route the claude provider", `  if(p.provider === "claude" || p.provider === "claude-key"){
-    const headers`, `  if(p.provider === "claude") return askClaudeSample(prompt);
-  if(p.provider === "claude" || p.provider === "claude-key"){
-    const headers`);
-patch("batch stops on a repeating failure", `        await generateOne(todo[i]);
-      }
-`, `        await generateOne(todo[i]);
-        if(aiStopReason) break;
-      }
-      if(aiStopReason) throw new Error(aiStopReason);
+async function askAIOnce(prompt, { maxTokens = ANSWER_TOKENS, stop } = {}){
+  if(S.settings.provider === "claude") return askClaudeSample(prompt, stop);
 `);
-patch("batch clears the stop", `      if(!S.docs.length) toast("Your knowledge base is empty, so answers will be generic. Add sources for grounded answers.");
-`, `      if(!S.docs.length) toast("Your knowledge base is empty, so answers will be generic. Add sources for grounded answers.");
-      aiStopReason = "";
-`);
+patch("one draft at a time", "const DRAFT_WIDTH = 3;", "const DRAFT_WIDTH = 1;");
+patch("one part at a time", "await inParallel(parts, 3, async (part, i) => {", "await inParallel(parts, 1, async (part, i) => {");
 
 // --- files: the frame ignores download links, so saves go through the viewer's prompt
-patch("save through downloads", `function downloadBlob(blob, name){
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob); a.download = name;
-  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-}`, String.raw`/* The frame ignores download links, so a file goes through the viewer's save prompt
-   (the downloads capability). Outside Claude a plain link still works. */
+patch("save through downloads", `/* Resolves true once the browser has been handed the file. */
+async function saveFile(blob, name){
+`, String.raw`/* The frame ignores download links, so a file goes through the viewer's save prompt
+   (the downloads capability). Outside Claude a plain link still works. Resolves true once saved. */
 const downloadsCap = (window.claude && typeof window.claude.use === "function")
   ? window.claude.use("downloads").catch(() => null) : Promise.resolve(null);
-let _lastSaveOk = false;
-async function downloadBlob(blob, name){
-  _lastSaveOk = false;
+async function saveFile(blob, name){
   const downloads = await downloadsCap;
-  if(!downloads){
-    if(window.claude) return toast("Saving files isn't available in this view", true);
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob); a.download = name;
-    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-    _lastSaveOk = true;
-    return;
-  }
-  try{ await downloads.save({ filename: name, data: blob }); _lastSaveOk = true; }
-  catch(e){
-    const code = e && e.code;
-    if(code === "declined") toast("Export cancelled");
-    else if(code === "rate_limited") toast("A save prompt is already open. Finish it, then export again", true);
-    else toast("Couldn't save " + name + (code ? " (" + code + ")" : ""), true);
-  }
-}
-const xlsxBlob = wb => new Blob([XLSX.write(wb, { bookType: "xlsx", type: "array" })],
-  { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });`);
-patch("csv save", `    downloadBlob(new Blob(["`, `    await downloadBlob(new Blob(["`);
-patch("xlsx save", `    XLSX.writeFile(wb, safe + ".xlsx");`, `    await downloadBlob(xlsxBlob(wb), safe + ".xlsx");`);
-patch("round-trip save", `    XLSX.writeFile({ ...rfpWorkbook, Sheets: { ...rfpWorkbook.Sheets, [rfpMapping.sheet]: ws } }, safe + "_completed.xlsx");`,
-  `    await downloadBlob(xlsxBlob({ ...rfpWorkbook, Sheets: { ...rfpWorkbook.Sheets, [rfpMapping.sheet]: ws } }), safe + "_completed.xlsx");
-    if(!_lastSaveOk) return;`);
-patch("docx save", `    downloadBlob(await D.Packer.toBlob(doc), safe + ".docx");`, `    await downloadBlob(await D.Packer.toBlob(doc), safe + ".docx");`);
-patch("export toast only when saved", `  toast("Downloaded " + safe + "." + S.exportFmt);`, `  if(_lastSaveOk) toast("Downloaded " + safe + "." + S.exportFmt);`);
-patch("workspace export", `$("ws-export").onclick = () => {
-  downloadBlob(new Blob([JSON.stringify(workspaceSnapshot())], { type: "application/json" }), "countersign-data.json");
-  toast("Exported. Upload countersign-data.json to the same directory as this HTML file");
-};`, `$("ws-export").onclick = async () => {
-  await downloadBlob(new Blob([JSON.stringify(workspaceSnapshot())], { type: "application/json" }), "countersign-data.json");
-  if(_lastSaveOk) toast("Exported countersign-data.json");
-};`);
-
-// --- dialogs: the frame returns false from confirm() and null from prompt() without showing them
-patch("in-page dialog", "/* ---------- persistence:", String.raw`/* The frame never shows the browser's confirm and prompt dialogs, so questions to the
-   viewer are asked in the page. Escape, the backdrop and Cancel all mean no. Resolves true, the typed text, or null. */
-function openDialog({ title, body = [], input = null, ok = "OK", cancel = "Cancel", danger = false }){
-  return new Promise(resolve => {
-    const opener = document.activeElement;
-    const back = document.createElement("div");
-    back.className = "dlg-back";
-    const box = document.createElement("div");
-    box.className = "dlg";
-    box.setAttribute("role", "dialog"); box.setAttribute("aria-modal", "true"); box.setAttribute("aria-labelledby", "dlg-title");
-    const h = document.createElement("h2");
-    h.id = "dlg-title"; h.textContent = title;
-    box.append(h);
-    for(const text of body){ const p = document.createElement("p"); p.textContent = text; box.append(p); }
-    let field = null;
-    if(input){
-      const label = document.createElement("label");
-      label.className = "field-label"; label.htmlFor = "dlg-input"; label.textContent = input.label;
-      field = document.createElement("textarea");
-      field.id = "dlg-input"; field.className = "plain"; field.rows = 3;
-      box.append(label, field);
+  if(downloads){
+    try{ await downloads.save({ filename: name, data: blob }); return true; }
+    catch(e){
+      const code = e && e.code;
+      if(code === "declined") toast("Export cancelled");
+      else if(code === "rate_limited") toast("A save prompt is already open. Finish it, then export again", true);
+      else toast("Couldn't save " + name + (code ? " (" + code + ")" : ""), true);
+      return false;
     }
-    const foot = document.createElement("div");
-    foot.className = "dlg-foot";
-    const no = document.createElement("button");
-    no.type = "button"; no.className = "btn ghost"; no.textContent = cancel;
-    const yes = document.createElement("button");
-    yes.type = "button"; yes.className = "btn primary" + (danger ? " danger" : ""); yes.textContent = ok;
-    foot.append(no, yes); box.append(foot); back.append(box); document.body.append(back);
-    const close = (result) => {
-      document.removeEventListener("keydown", onKey, true);
-      back.remove();
-      if(opener && opener.focus) opener.focus();
-      resolve(result);
-    };
-    const onKey = (e) => {
-      if(e.key === "Escape"){ e.preventDefault(); e.stopPropagation(); close(null); }
-      else if(e.key === "Enter" && field && e.target === field && !e.shiftKey){ e.preventDefault(); yes.click(); }
-      else if(e.key === "Tab"){
-        const stops = [...box.querySelectorAll("textarea, button")];
-        const at = stops.indexOf(document.activeElement);
-        if(e.shiftKey && at <= 0){ e.preventDefault(); stops[stops.length - 1].focus(); }
-        else if(!e.shiftKey && at === stops.length - 1){ e.preventDefault(); stops[0].focus(); }
-      }
-    };
-    document.addEventListener("keydown", onKey, true);
-    back.addEventListener("click", e => { if(e.target === back) close(null); });
-    no.onclick = () => close(null);
-    yes.onclick = () => close(field ? field.value : true);
-    (field || no).focus();
-  });
-}
-/* Takes a message written for the browser's confirm dialog as it was: its first
-   paragraph becomes the title unless one is given. */
-async function confirmIn(message, opts = {}){
-  const paras = String(message).split("\n\n");
-  const title = opts.title || paras.shift();
-  return (await openDialog({ ...opts, title, body: paras })) === true;
-}
-async function askText(opts){
-  const v = await openDialog({ ...opts, input: { label: opts.label } });
-  return typeof v === "string" ? v : null;
-}
-
-/* ---------- persistence:`);
-patch("add question by hand", `$("add-q-btn").onclick = () => {
-  const q = prompt("Question text:");`, `$("add-q-btn").onclick = async () => {
-  const q = await askText({ title: "Add a question", label: "Question text", ok: "Add question" });`);
-patch("other copy confirm open", "    if(otherCopy.length && confirm(", "    if(otherCopy.length && await confirmIn(");
-patch("other copy confirm close", " imported from this copy.`))",
-  " imported from this copy.`, { title: \"Include answers from another copy?\", ok: \"Write them too\" }))");
-patch("filled cells confirm open", "      if(!confirm(", "      if(!(await confirmIn(");
-patch("filled cells confirm close", " and fills only the empty ones.`)){",
-  " and fills only the empty ones.`, { title: \"Replace filled answer cells?\", ok: \"Replace\" }))){");
-patch("import confirm open", "    const ok = confirm(", "    const ok = await confirmIn(");
-patch("import confirm close", "Export your workspace first if you want to keep it.`);",
-  "Export your workspace first if you want to keep it.`, { ok: \"Replace workspace\", danger: true });");
+  }
+  if(window.claude){ toast("Saving files isn't available in this view", true); return false; }
+`);
 
 // --- theme: the viewer can set data-theme on this page; its choice wins over the OS setting
 patch("theme from the viewer", `let theme = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";`,
@@ -642,14 +489,12 @@ $("theme-toggle").onclick`);
 
 // --- nothing the frame blocks may remain
 const leftovers = [
-  ["cdn.sheetjs.com", /cdn\.sheetjs\.com/], ["blob module loader", /blobModule/], ["XLSX.writeFile", /XLSX\.writeFile/],
-  ["prompt()", /[^.\w]prompt\(/], ["100vh", /100vh/], ["document tags", /<\/?(html|head|body)[\s>]|<!DOCTYPE/i],
+  ["cdn.sheetjs.com", /cdn\.sheetjs\.com/], ["blob module loader", /blobModule|fetchPinned/], ["XLSX.writeFile", /XLSX\.writeFile/],
+  ["prompt() or confirm()", /[^.\w](?:prompt|confirm|alert)\(/], ["100vh", /100d?vh/], ["document tags", /<\/?(html|head|body)[\s>]|<!DOCTYPE/i],
 ];
 for(const [what, re] of leftovers) if(re.test(html)) fail("left in the page: " + what);
-// the one confirm() left is the engine prompt, unreachable here (no engine provider)
-const confirms = html.match(/[^.\w]confirm\(/g) || [];
-if(confirms.length !== 1 || !html.includes("engineMode() && confirm(")) fail("unexpected confirm() calls: " + confirms.length);
 for(let k = 0; k < html.length; k++) if(isSuspect(html.charCodeAt(k))) fail("control or replacement character in the page at " + k);
+new vm.Script(html.slice(html.lastIndexOf("<script>") + 8, html.lastIndexOf("</script>")), { filename: "index.html" });      // still parses
 
 mkdirSync(dist, { recursive: true });
 writeFileSync(join(dist, "index.html"), html);

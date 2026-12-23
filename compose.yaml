@@ -1,0 +1,26 @@
+# cp .env.example .env      then set ANTHROPIC_API_KEY (or GEMINI_API_KEY) and COUNTERSIGN_TOKEN
+# docker compose up -d      then open http://localhost:8790
+services:
+  countersign:
+    build: .
+    image: countersign
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      HOST: 0.0.0.0
+      PORT: "8790"
+      KB_DIR: /data/kb
+      DATA_FILE: /data/countersign-data.json
+      # Inside a container the server listens on every address, so it needs a token. With one
+      # token per person (COUNTERSIGN_TOKENS), delete this line.
+      COUNTERSIGN_TOKEN: ${COUNTERSIGN_TOKEN:?set COUNTERSIGN_TOKEN in .env}
+    ports:
+      # This computer only. "8790:8790" opens it to the network: put HTTPS in front of it.
+      - "127.0.0.1:8790:8790"
+    volumes:
+      - data:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+volumes:
+  data:

@@ -23,8 +23,9 @@ override `gemini-flash-lite-latest`).
 | Path | Purpose |
 |---|---|
 | `corpus/` | A fictional vendor's documentation: security policy, architecture and SLA, API, pricing, support, data protection, plus a deliberately vague company overview that shares vocabulary with everything and states no facts. The overview is there so precision means something. |
-| `cases.json` | The held-out set: 28 questions the corpus answers and 7 it does not. |
-| `groundedness.js` | The groundedness scorer and its self-tests. |
+| `cases.json` | The main set: 44 questions the corpus answers and 19 it does not. 28 of them ask in everyday words ("What happens to our information if we leave?"). |
+| `corpus-plain/`, `cases-plain.json` | A second vendor whose documentation avoids the words buyers use: it "copies databases every fifteen minutes" and never says "backup". 25 covered questions and 12 gaps, retrieval only. It guards against vocabulary that only fits the main corpus. It is not blind any more: on its first run it scored `p@1` 0.56, `mrr` 0.64 and `gap_accuracy` 0.60, and general terms it had shown to be missing were then added. |
+| `groundedness.js` | Turns the claim check in `engine.js` into a score, with its self-tests. |
 | `run.js` | The runner. |
 | `baseline.json` | The accepted numbers. Committed. |
 | `answers.json` | Drafted answers recorded with `--record`, so groundedness can be scored deterministically in CI without an API key. The file names the model that produced them. |
@@ -42,6 +43,8 @@ chunk number keeps the labels valid when chunk size changes.
 | `mrr` | Mean of 1 / rank of the first relevant chunk. |
 | `gap_accuracy` | The engine's coverage score is meant to flag questions the documentation cannot answer. This is the share of cases where `coverage < gap_threshold` agrees with whether the case is a known gap. |
 | `groundedness` | Share of an answer's specific claims (figures, durations, percentages, standards such as `ISO 27001`, acronyms, proper nouns) that appear in the context the model was given or in the question itself. An unsupported specific is the signature of an invented SLA, certification or partner. Matching tolerates the ways one fact gets written: `1,000` and `1k`, `three` and `3`, `4 business hours` for `4 hours`, a table cell under its column header, and a spelled-out name whose acronym is in the context. |
+| `cited_ok` | Share of recorded answers whose first cited source holds one of the case's anchors. The sources shown beside an answer are the ones it draws on, not everything the model was sent. |
+| `plain_*` | `p@1`, `r@3`, `mrr` and `gap_accuracy` for the second vendor. |
 | `mention_rate` | Share of each case's `must_mention` facts that the answer states. |
 | `answers_ok` | Share of answers that mention everything required, mention nothing forbidden, and (for gap compliance questions) do not open with `Yes`. |
 | `forbidden_hits` | Count of `must_not_mention` phrases found across all answers. Lower is better. |
@@ -63,7 +66,7 @@ and uptime figure appended, on that answer's real context, and the run fails if 
 stops flagging them. A scorer loosened until every answer passes cannot get through CI.
 
 To see the canary trip, break retrieval on purpose and run it: reverse the ranking sort in
-`retrieve()` in `engine.js`, or put a floor of 0.4 under coverage so no question can ever be
+`rank()` in `engine.js`, or put a floor of 0.4 under coverage so no question can ever be
 a gap. Stopping a single query word (adding `saml` to `STOP`) is not enough: the remaining
 terms still find the right chunk, which is the point of the metric.
 
@@ -77,8 +80,9 @@ appears nowhere in the corpus, so a typo in a label cannot masquerade as a retri
 
 ## What this does not measure
 
-- The browser-side retrieval in `index.html` is a separate implementation with the same
-  design. Only `engine.js` is exercised here.
+- The page's own file. `index.html` carries the same answer core as `engine.js`, character
+  for character, and `node test/core.js` fails if the two drift, so these numbers hold for
+  both; the page around it is covered by `e2e/`.
 - Groundedness is lexical. A paraphrased false claim with no specifics in it passes.
   Semantic judgement would need a model call, which is the thing this harness avoids in CI.
 - The reverse also happens: a fact the model derived correctly but that the context states

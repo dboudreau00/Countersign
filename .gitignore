@@ -2,3 +2,8 @@ e2e/node_modules/
 e2e/out/
 artifact/dist/
 artifact/vendor/
+.env
+/lib/
+/countersign-data.json
+/kb/*
+!/kb/README.txt

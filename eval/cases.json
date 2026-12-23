@@ -289,6 +289,209 @@
       "question": "Do you offer source code escrow?",
       "verdict_not": "Yes",
       "reference": "Not covered by the corpus."
+    },
+    {
+      "id": "plain-rto-plain",
+      "type": "technical",
+      "question": "If your primary data centre were lost, how long would it take to restore service and how much data could be lost?",
+      "anchors": ["Recovery Point Objective"],
+      "reference": "The same material as the formally worded cases, asked for in everyday words."
+    },
+    {
+      "id": "plain-exit-plain",
+      "type": "technical",
+      "question": "What happens to our information if we leave?",
+      "anchors": ["deleted from production systems"],
+      "reference": "The same material as the formally worded cases, asked for in everyday words."
+    },
+    {
+      "id": "plain-fourth-parties",
+      "type": "technical",
+      "question": "Who are your fourth parties and how will we be told about changes?",
+      "anchors": ["sub-processor list"],
+      "reference": "The same material as the formally worded cases, asked for in everyday words."
+    },
+    {
+      "id": "plain-second-factor",
+      "type": "compliance",
+      "question": "Can our administrators be forced to use a second factor when they log in?",
+      "anchors": ["TOTP"],
+      "reference": "The same material as the formally worded cases, asked for in everyday words."
+    },
+    {
+      "id": "plain-external-testing",
+      "type": "technical",
+      "question": "Describe your approach to security testing by external parties.",
+      "anchors": ["penetration test"],
+      "reference": "The same material as the formally worded cases, asked for in everyday words."
+    },
+    {
+      "id": "plain-separation",
+      "type": "technical",
+      "question": "How do you keep one customer's data separate from another's?",
+      "anchors": ["tenant_id"],
+      "reference": "The same material as the formally worded cases, asked for in everyday words."
+    },
+    {
+      "id": "plain-api-cap",
+      "type": "compliance",
+      "question": "Is there a cap on the number of API calls we can make?",
+      "anchors": ["Rate limits"],
+      "reference": "The same material as the formally worded cases, asked for in everyday words."
+    },
+    {
+      "id": "plain-serious-flaws",
+      "type": "technical",
+      "question": "How quickly are serious security flaws fixed?",
+      "anchors": ["within 7 days"],
+      "reference": "The same material as the formally worded cases, asked for in everyday words."
+    },
+    {
+      "id": "plain-compensation",
+      "type": "technical",
+      "question": "What compensation do we receive if you fail to meet your availability target?",
+      "anchors": ["Service credits"],
+      "reference": "The same material as the formally worded cases, asked for in everyday words."
+    },
+    {
+      "id": "plain-who-accessed",
+      "type": "compliance",
+      "question": "Do you keep a record of who accessed what, and for how long?",
+      "anchors": ["immutable audit log"],
+      "reference": "The same material as the formally worded cases, asked for in everyday words."
+    },
+    {
+      "id": "plain-physically-reside",
+      "type": "technical",
+      "question": "Where will our data physically reside?",
+      "anchors": ["eu-west-1"],
+      "reference": "The same material as the formally worded cases, asked for in everyday words."
+    },
+    {
+      "id": "plain-starters-leavers",
+      "type": "compliance",
+      "question": "Can new starters and leavers be managed automatically from our directory?",
+      "anchors": ["SCIM 2.0"],
+      "reference": "The same material as the formally worded cases, asked for in everyday words."
+    },
+    {
+      "id": "plain-over-internet",
+      "type": "compliance",
+      "question": "Is information protected when it travels over the internet?",
+      "anchors": ["TLS 1.3"],
+      "reference": "The same material as the formally worded cases, asked for in everyday words."
+    },
+    {
+      "id": "plain-test-env",
+      "type": "compliance",
+      "question": "Do you offer a test environment?",
+      "anchors": ["sandbox"],
+      "reference": "The same material as the formally worded cases, asked for in everyday words."
+    },
+    {
+      "id": "plain-authorised-uk",
+      "type": "compliance",
+      "question": "Is customisation of user permissions possible, and who is authorised to change them?",
+      "anchors": ["custom roles"],
+      "reference": "The same material as the formally worded cases, asked for in everyday words."
+    },
+    {
+      "id": "plain-incident-notify",
+      "type": "technical",
+      "question": "Describe your incident management procedure, including acknowledgement times.",
+      "anchors": ["15-minute acknowledgement"],
+      "reference": "The same material as the formally worded cases, asked for in everyday words."
+    },
+    {
+      "id": "gap-criminal",
+      "type": "compliance",
+      "gap": true,
+      "question": "Do you perform criminal record checks on staff before hiring them?",
+      "verdict_not": "Yes",
+      "reference": "Not covered by the corpus."
+    },
+    {
+      "id": "gap-insurance",
+      "type": "technical",
+      "gap": true,
+      "question": "What level of cyber liability insurance do you carry?",
+      "reference": "Not covered by the corpus."
+    },
+    {
+      "id": "gap-references",
+      "type": "technical",
+      "gap": true,
+      "question": "Provide three customer references in the healthcare sector.",
+      "reference": "Not covered by the corpus."
+    },
+    {
+      "id": "gap-languages",
+      "type": "compliance",
+      "gap": true,
+      "question": "Is the user interface available in French and Spanish?",
+      "verdict_not": "Yes",
+      "reference": "Not covered by the corpus."
+    },
+    {
+      "id": "gap-pci",
+      "type": "compliance",
+      "gap": true,
+      "question": "Are you certified under PCI DSS?",
+      "verdict_not": "Yes",
+      "reference": "Not covered by the corpus."
+    },
+    {
+      "id": "gap-physical",
+      "type": "technical",
+      "gap": true,
+      "question": "Describe physical security at your offices, including badge access and CCTV.",
+      "reference": "Not covered by the corpus."
+    },
+    {
+      "id": "gap-dlp",
+      "type": "compliance",
+      "gap": true,
+      "question": "Is a data loss prevention tool deployed on employee laptops?",
+      "verdict_not": "Yes",
+      "reference": "Not covered by the corpus."
+    },
+    {
+      "id": "gap-financials",
+      "type": "technical",
+      "gap": true,
+      "question": "Provide audited financial statements for the last three years.",
+      "reference": "Not covered by the corpus."
+    },
+    {
+      "id": "gap-ocr",
+      "type": "compliance",
+      "gap": true,
+      "question": "Do you support optical character recognition of scanned forms?",
+      "verdict_not": "Yes",
+      "reference": "Not covered by the corpus."
+    },
+    {
+      "id": "gap-turnover",
+      "type": "technical",
+      "gap": true,
+      "question": "What is your employee turnover rate?",
+      "reference": "Not covered by the corpus."
+    },
+    {
+      "id": "gap-soc1",
+      "type": "compliance",
+      "gap": true,
+      "question": "Do you hold a SOC 1 Type II report?",
+      "verdict_not": "Yes",
+      "reference": "Not covered by the corpus."
+    },
+    {
+      "id": "gap-hipaa",
+      "type": "compliance",
+      "gap": true,
+      "question": "Will you sign a HIPAA business associate agreement?",
+      "verdict_not": "Yes",
+      "reference": "Not covered by the corpus."
     }
   ]
 }
