@@ -1,15 +1,15 @@
 name: test
 
-# Behaviour checks for engine.js, proxy.js and proxy.php against a local fake of the
-# Anthropic API: default model, token headroom, refusals, team token, allowlist, caps,
-# bind address and document handling. Needs no secrets.
+# Behaviour checks that need no browser and no secrets: the blocks that index.html, engine.js
+# and proxy.js share, server.js, and the engine and both proxies against local fakes of the
+# Anthropic and Gemini APIs.
 
 on:
   push:
     branches: [main]
-    paths: ["engine.js", "proxy.js", "proxy.php", "test/**", ".github/workflows/test.yml"]
+    paths: ["index.html", "engine.js", "proxy.js", "proxy.php", "server.js", "package.json", "test/**", ".github/workflows/test.yml"]
   pull_request:
-    paths: ["engine.js", "proxy.js", "proxy.php", "test/**", ".github/workflows/test.yml"]
+    paths: ["index.html", "engine.js", "proxy.js", "proxy.php", "server.js", "package.json", "test/**", ".github/workflows/test.yml"]
   workflow_dispatch:
 
 permissions:
@@ -21,11 +21,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: [18, 20, 22, 24]
+        node: [18, 20, 22, 24, 26]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
-      - name: Engine and proxy behaviour
+      - name: Shared blocks and the answer core
+        run: node test/core.js
+      - name: server.js
+        run: node test/service.js
+      - name: Engine and proxies
         run: node test/servers.js

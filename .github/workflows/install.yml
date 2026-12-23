@@ -1,0 +1,119 @@
+name: install
+
+# Every way to install the server, for real, on a clean machine: the Windows service, the
+# systemd service, the container and npx. Each is started, asked for its page and its health,
+# updated or restarted, and removed.
+
+on:
+  push:
+    branches: [main]
+    paths: ["index.html", "engine.js", "server.js", "package.json", "windows/**", "linux/**", "Dockerfile", "compose.yaml", ".env.example", ".github/workflows/install.yml"]
+  pull_request:
+    paths: ["index.html", "engine.js", "server.js", "package.json", "windows/**", "linux/**", "Dockerfile", "compose.yaml", ".env.example", ".github/workflows/install.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Install
+        run: .\windows\install.ps1 -ApiKey (ConvertTo-SecureString 'sk-test' -AsPlainText -Force)
+      - name: The page and the engine answer, as LocalService
+        run: |
+          $page = (Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8790/).Content
+          if (-not $page.Contains('provider:"engine", key:""')) { throw 'the page does not start on this server' }
+          if ([regex]::Matches($page, '"lib/[^"]+"').Count -ne 7) { throw 'the libraries are not served from here' }
+          $account = (Get-CimInstance Win32_Service -Filter "Name='Countersign'").StartName
+          if ($account -ne 'NT AUTHORITY\LocalService') { throw "runs as $account" }
+          Invoke-RestMethod -Method Post -ContentType application/json -Body '{"name":"a.txt","text":"Backups run hourly."}' http://127.0.0.1:8790/ingest
+      - name: An update keeps the settings and the documents
+        run: |
+          .\windows\install.ps1 -Listen 0.0.0.0 -OpenFirewall -SkipApiKey
+          $h = Invoke-RestMethod http://127.0.0.1:8790/health
+          if (-not ($h.ready -and $h.token_required -and $h.docs -eq 1)) { throw ($h | ConvertTo-Json) }
+      - name: The setup window builds
+        run: |
+          . .\windows\setup.ps1
+          $w = New-SetupWindow (Get-SetupState); Update-SetupWindow
+          if ($Ui.PrimaryText.Text -ne 'Update') { throw 'the window does not see the installed service' }
+      - name: Remove
+        run: |
+          .\windows\uninstall.ps1 -RemoveData
+          if (Get-Service Countersign -ErrorAction SilentlyContinue) { throw 'the service is still there' }
+          if (Test-Path "$env:ProgramData\Countersign") { throw 'the data is still there' }
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install
+        run: sudo ANTHROPIC_API_KEY=sk-test ./linux/install.sh
+      - name: The page and the engine answer
+        run: |
+          curl -sf http://127.0.0.1:8790/ -o page.html
+          grep -q 'provider:"engine", key:""' page.html
+          test "$(grep -o '"lib/[^"]*"' page.html | wc -l)" = 7
+          curl -sf -H 'Content-Type: application/json' -d '{"name":"a.txt","text":"Backups run hourly."}' http://127.0.0.1:8790/ingest
+      - name: An update keeps the settings and the documents
+        run: |
+          sudo ./linux/install.sh --listen 0.0.0.0 < /dev/null
+          curl -sf http://127.0.0.1:8790/health | tee health.json
+          grep -q '"ready":true,"docs":1.*"token_required":true' health.json
+      - name: Remove
+        run: |
+          sudo ./linux/uninstall.sh --remove-data
+          test ! -e /opt/countersign -a ! -e /etc/countersign -a ! -e /var/lib/countersign
+
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Compose asks for a token
+        run: |
+          cp .env.example .env
+          ! docker compose config 2> refused.txt
+          grep -q 'set COUNTERSIGN_TOKEN in .env' refused.txt
+      - name: Start
+        run: |
+          sed -i 's/^COUNTERSIGN_TOKEN=.*/COUNTERSIGN_TOKEN=a-token-for-the-test/; s/^ANTHROPIC_API_KEY=.*/ANTHROPIC_API_KEY=sk-test/' .env
+          docker compose up -d --build --wait
+          curl -sf http://127.0.0.1:8790/ | grep -o '"lib/[^"]*"' | wc -l | grep -qx 7
+          curl -sf -H 'Content-Type: application/json' -H 'X-Team-Token: a-token-for-the-test' -d '{"name":"a.txt","text":"Backups run hourly."}' http://127.0.0.1:8790/ingest
+      - name: A restart keeps the documents
+        run: |
+          docker compose restart && docker compose up -d --wait
+          curl -sf http://127.0.0.1:8790/health | grep -q '"docs":1'
+
+  npx:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Run it from its package, in an empty folder
+        run: |
+          npm pack --silent && mkdir "$RUNNER_TEMP/empty" && mv countersign-*.tgz "$RUNNER_TEMP/countersign.tgz" && cd "$RUNNER_TEMP/empty"
+          node -e 'require("http").createServer((q, r) => r.end(require("fs").readFileSync("../countersign.tgz"))).listen(8799)' &
+          sleep 1; npx --yes http://127.0.0.1:8799/countersign.tgz > log.txt 2>&1 &
+          for i in $(seq 60); do curl -sf http://127.0.0.1:8790/health && break; sleep 1; done
+          for i in $(seq 30); do test "$(curl -s http://127.0.0.1:8790/ | grep -o '"lib/[^"]*"' | wc -l)" -eq 7 && break; sleep 1; done
+          cat log.txt
+          test "$(curl -s http://127.0.0.1:8790/ | grep -o '"lib/[^"]*"' | wc -l)" -eq 7
+          test -d ~/.countersign/lib
