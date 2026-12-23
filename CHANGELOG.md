@@ -2,7 +2,7 @@
 
 Notable changes to Countersign, newest first. Dates are commit dates. Earlier detail is in the commit log.
 
-## Unreleased
+## [1.1.0] - 2026-12-23
 
 Work saved by 1.0 is picked up the first time the new page opens. Documents an older engine
 stored are found as they are.
