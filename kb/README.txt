@@ -1,7 +1,7 @@
-Drop plain-text knowledge base sources here (.txt / .md / .csv / .json) for engine.js.
-Binary formats (PDF, DOCX, XLSX) should be parsed via the web app instead:
-build the knowledge base in index.html, then Settings > Workspace file > Export and place
-countersign-data.json next to engine.js (or in the web root for the app itself).
-Documents pushed via POST /ingest are also persisted into this folder.
-Note: engine.js deliberately skips this README.txt and any countersign-data.json
-found in this folder when indexing.
+Documents for engine.js and server.js: .txt, .md, .csv and .json files in this folder are
+indexed at start. Files dropped on the app's Knowledge base page are kept here too.
+
+PDF, Word and Excel files cannot be read from this folder. Add those in the app: choose the
+Countersign Engine provider and drop them on the Knowledge base page.
+
+This README.txt and countersign-data.json are skipped.

@@ -1,0 +1,16 @@
+{
+  "name": "countersign",
+  "version": "1.1.0",
+  "private": true,
+  "description": "Answer RFPs, RFIs and security questionnaires from your own documents, with every answer cited and approved by a person.",
+  "license": "AGPL-3.0-only",
+  "homepage": "https://github.com/dboudreau00/Countersign",
+  "repository": { "type": "git", "url": "git+https://github.com/dboudreau00/Countersign.git" },
+  "engines": { "node": ">=18" },
+  "bin": { "countersign": "server.js" },
+  "files": ["index.html", "engine.js", "server.js"],
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/core.js && node test/service.js && node test/servers.js && node eval/run.js"
+  }
+}
