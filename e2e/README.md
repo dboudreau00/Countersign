@@ -1,6 +1,6 @@
 # Browser end-to-end suite
 
-Drives the real `index.html` in a headless browser with Playwright: 148 tests and about
+Drives the real `index.html` in a headless browser with Playwright: 149 tests and about
 1,000 checks. They cover loading documents and RFPs in every format, each AI provider, retries and
 errors, stopping and undoing, all exports read back with real libraries, writing into the
 issuer's workbook, saving and two tabs on one browser, workspace files, stored XSS, blocked

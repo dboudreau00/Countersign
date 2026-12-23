@@ -13,6 +13,8 @@ stored are found as they are.
   one address. The page's libraries are kept on the server, so browsers need no CDN.
 - A Windows service with a setup window, a systemd service, and a container.
 - CI installs, updates and removes each of them on a clean machine.
+- The artifact edition is a complete page. The 1.0 build counted on the publisher to add its
+  document type, encoding and viewport, and without them phones got the desktop layout.
 
 ### The app
 
