@@ -205,15 +205,10 @@ for(const [file, pin, type] of VENDOR){
   shipped[file] = { sri: sri(Buffer.from(r.text, "utf8")), replaced: r.replaced, literals: r.literals, bytes: Buffer.byteLength(r.text) };
 }
 
-// --- page skeleton: the publisher wraps the page in its own <html>/<head>/<body>
-patch("doctype and head open",
-`<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Countersign: RFP Response Studio</title>
-`, `<title>Countersign</title>
+// --- the page stays a complete document: publishers that take it as it is need the doctype,
+// the charset and the viewport, and one that wraps it in its own <html> loses nothing
+if(!html.startsWith('<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="UTF-8">\n<meta name="viewport"')) fail("index.html no longer opens as a complete document");
+patch("title", "<title>Countersign: RFP Response Studio</title>\n", `<title>Countersign</title>
 <meta name="claude:search" content="Countersign drafts answers to RFPs, RFIs and security questionnaires from the documents you add to it. Load policies, product documents and past answers, import the questionnaire, review each drafted answer beside the passage it cites, then export to Word, Excel or the issuer's own spreadsheet. A list of questions on the left, the answer on the right. Also known as an RFP response tool or proposal assistant.">
 `);
 const libs = html.match(/(<script src="https:\/\/cdnjs[^\n]+\n<script src="https:\/\/cdn\.sheetjs[^\n]+\n<script src="https:\/\/cdn\.jsdelivr[^\n]+\n)<style>/);
@@ -223,10 +218,7 @@ const libTags = libs[1].replace(
   /<script src="https:\/\/cdn\.sheetjs\.com\/xlsx-0\.20\.3\/package\/dist\/xlsx\.full\.min\.js" integrity="[^"]+" crossorigin="anonymous"><\/script>/,
   `<script src="vendor/xlsx/xlsx.full.min.js" integrity="${shipped["vendor/xlsx/xlsx.full.min.js"].sri}"></script>`);
 if(libTags === libs[1]) fail("SheetJS tag not rewritten");
-patch("head close, body open", "</style>\n</head>\n<body>\n", "</style>\n" + libTags);
-patch("body and html close", "</script>\n</body>\n</html>", "</script>");
-patch("lang", "const MISSING_LIBS = [];", `document.documentElement.lang = "en";      // the publisher's html tag carries none
-const MISSING_LIBS = [];`);
+patch("library tags into the body", "</style>\n</head>\n<body>\n", "</style>\n</head>\n<body>\n" + libTags);
 
 // --- one screen high inside the frame's safe-area padding
 patch("shell height", ".shell{display:flex;height:100vh;height:100dvh}", ".shell{display:flex;height:100%}");
@@ -490,7 +482,7 @@ $("theme-toggle").onclick`);
 // --- nothing the frame blocks may remain
 const leftovers = [
   ["cdn.sheetjs.com", /cdn\.sheetjs\.com/], ["blob module loader", /blobModule|fetchPinned/], ["XLSX.writeFile", /XLSX\.writeFile/],
-  ["prompt() or confirm()", /[^.\w](?:prompt|confirm|alert)\(/], ["100vh", /100d?vh/], ["document tags", /<\/?(html|head|body)[\s>]|<!DOCTYPE/i],
+  ["prompt() or confirm()", /[^.\w](?:prompt|confirm|alert)\(/], ["100vh", /100d?vh/],
 ];
 for(const [what, re] of leftovers) if(re.test(html)) fail("left in the page: " + what);
 for(let k = 0; k < html.length; k++) if(isSuspect(html.charCodeAt(k))) fail("control or replacement character in the page at " + k);

@@ -61,5 +61,9 @@ prints with the size of each file it writes.
 
 `e2e/tests/15-artifact.js` builds this edition and runs it under the frame's rules with a
 stand-in for Claude's runtime: the whole flow from documents to export, values over 240 KB,
-work from 1.0, usage limits and Stop, an account that cannot save, and the viewer's theme.
-The stand-in is not Claude. The last build tried in a real artifact was 1.0's, on 2026-11-13.
+work from 1.0, usage limits and Stop, an account that cannot save, the viewer's theme, and
+the page served as it is or inside a page of the publisher's.
+
+The stand-in is not Claude. In a real artifact, on 2026-12-23, 1.1 opened, saved to the
+account and brought over the work 1.0 had saved there. Drafting, reading a PDF and exporting
+were not tried in it that day.

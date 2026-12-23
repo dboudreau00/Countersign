@@ -1,6 +1,6 @@
 'use strict';
-/* The Claude artifact edition: built by artifact/make-artifact.mjs, wrapped the way the
-   publisher wraps it, under the frame's rules, with a stand-in for Claude's runtime. */
+/* The Claude artifact edition: built by artifact/make-artifact.mjs and served as the publisher
+   serves it, under the frame's rules, with a stand-in for Claude's runtime. */
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
@@ -40,9 +40,12 @@ module.exports = (test) => {
   let built = null;
   const build = () => (built = built || (() => { execFileSync(process.execPath, [path.join(REPO, 'artifact', 'make-artifact.mjs')], { stdio: 'pipe' }); return fs.readFileSync(path.join(REPO, 'artifact', 'dist', 'index.html'), 'utf8'); })());
   async function open(t, opts = {}) {
-    const html = build();
+    // the viewer's theme arrives on the root element; an older publisher put the page in its own body
+    const root = `<html lang="en"${opts.theme ? ` data-theme="${opts.theme}"` : ''}>`;
+    const page = build().replace('<html lang="en">', root);
+    const body = opts.wrapped ? `<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>${page}</body></html>` : page;
     const app = await t.app({ key: false, inClaude: false, initScript: { fn: runtime, arg: opts }, context: opts.context });
-    await app.page.route('**/artifact/dist/index.html', (r) => r.fulfill({ status: 200, headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': CSP }, body: `<!DOCTYPE html><html${opts.theme ? ` data-theme="${opts.theme}"` : ''}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"></head><body>${html}</body></html>` }));
+    await app.page.route('**/artifact/dist/index.html', (r) => r.fulfill({ status: 200, headers: { 'content-type': 'text/html', 'content-security-policy': CSP }, body }));
     await app.goto('/artifact/dist/index.html');
     return app;
   }
@@ -138,6 +141,14 @@ module.exports = (test) => {
     const offline = await open(t, { offline: true });
     await offline.waitToast(/could not be read/i);
     t.eq('an account that does not answer is not taken for an empty one', await offline.page.evaluate(() => window.__writes), 0);
+  });
+
+  test('artifact.is-a-complete-page', async (t) => {
+    const facts = (app) => app.page.evaluate(() => ({ mode: document.compatMode, charset: document.characterSet, lang: document.documentElement.lang,
+      viewport: [...document.querySelectorAll('meta[name="viewport"]')].map((m) => m.content), title: document.title, shell: document.querySelector('.shell').getBoundingClientRect().height - innerHeight }));
+    const want = { mode: 'CSS1Compat', charset: 'UTF-8', lang: 'en', viewport: ['width=device-width, initial-scale=1.0'], title: 'Countersign', shell: 0 };
+    t.eq('served as it is, it has its doctype, charset, language and viewport', await facts(await open(t)), want);
+    t.eq('and loses none of them inside a publisher\'s own page', await facts(await open(t, { wrapped: true })), want);
   });
 
   test('artifact.follows-the-viewers-theme', async (t) => {
